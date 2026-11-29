@@ -148,15 +148,13 @@ fun ItemActionsSheet(
                 label = stringResource(R.string.action_name_and_type),
                 onClick = onRename,
             )
-            // Only on a row that is already a version: "another" one of a thing with no version is
-            // a different question, and Rename's type field already answers that one.
-            if (!item.variant.isNullOrBlank()) {
-                SheetAction(
-                    icon = Icons.Rounded.Add,
-                    label = stringResource(R.string.action_add_type),
-                    onClick = onAddType,
-                )
-            }
+            // Always offered, not just on a row that is already typed: a product gathers as many
+            // versions as it has, and the first extra one must not need a rename to exist.
+            SheetAction(
+                icon = Icons.Rounded.Add,
+                label = stringResource(R.string.action_add_type),
+                onClick = onAddType,
+            )
             // The other direction: this row turns out to belong to something already kept — the
             // scanned tea is a tea — which is a different question from "what else is this".
             SheetAction(
@@ -244,13 +242,13 @@ fun ShelfActionsSheet(
                 label = stringResource(R.string.action_name_and_type),
                 onClick = onRename,
             )
-            if (!item.variant.isNullOrBlank()) {
-                SheetAction(
-                    icon = Icons.Rounded.Add,
-                    label = stringResource(R.string.action_add_type),
-                    onClick = onAddType,
-                )
-            }
+            // Always offered: the shelf is where a product collects versions, and the first of them
+            // can start from a row with no type at all.
+            SheetAction(
+                icon = Icons.Rounded.Add,
+                label = stringResource(R.string.action_add_type),
+                onClick = onAddType,
+            )
             // The other direction: this row turns out to belong to something already kept — the
             // scanned tea is a tea — which is a different question from "what else is this".
             SheetAction(

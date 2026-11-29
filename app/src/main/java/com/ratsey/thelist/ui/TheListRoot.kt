@@ -290,6 +290,7 @@ fun TheListRoot(viewModel: ListViewModel) {
                             onNeverShowHint = { viewModel.dismissShelfHint(forGood = true) },
                             onAdd = viewModel::addFromShelf,
                             onOpenActions = { shelfActionItem = it },
+                            onAddType = { addTypeTarget = it },
                         )
 
                         TAB_BASKET -> BasketList(

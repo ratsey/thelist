@@ -53,6 +53,19 @@ class ItemRepositoryTest {
     }
 
     @Test
+    fun `a product keeps as many versions as it has`() = runBlocking {
+        repository.add("Milk / Full Fat", onList = false)
+        repository.add("Milk / Skimmed", onList = false)
+
+        val third = repository.add("Milk / Oat", onList = false)
+
+        assertEquals(ItemRepository.AddOutcome.Added, third)
+        val shelf = rows().filter { !it.onList }
+        assertEquals(3, shelf.size)
+        assertEquals(listOf("Full Fat", "Oat", "Skimmed"), shelfGroups(shelf).single().variants)
+    }
+
+    @Test
     fun `the shop and aisle carry to the new shelf version`() = runBlocking {
         repository.add("Milk / Full Fat", storeId = "shop", location = "A6", onList = false)
 

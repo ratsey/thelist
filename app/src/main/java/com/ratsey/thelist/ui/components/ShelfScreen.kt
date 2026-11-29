@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,13 +14,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -27,6 +31,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -92,6 +97,8 @@ fun ShelfScreen(
     onNeverShowHint: () -> Unit = {},
     onAdd: (Item) -> Unit,
     onOpenActions: (Item) -> Unit,
+    /** Adds a version to the product the line stands for, from the product itself. */
+    onAddType: (Item) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (items.isEmpty()) {
@@ -209,7 +216,13 @@ fun ShelfScreen(
                 )
             },
             text = {
-                Column {
+                // A product keeps as many versions as it has, so this list scrolls: the one you
+                // wanted must not fall off the bottom of the dialog because there are six of them.
+                Column(
+                    Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     Text(
                         text = stringResource(R.string.shelf_variants_body),
                         style = MaterialTheme.typography.bodySmall,
@@ -234,8 +247,57 @@ fun ShelfScreen(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
+                            // The rate is the one thing that differs between versions, and the
+                            // product's line cannot print any of them: so each states its own here.
+                            groupMeta(
+                                group = ShelfGroup(row.name, row.variant, emptyList(), listOf(row)),
+                                storeNames = storeNames,
+                                summaries = summaries,
+                                currentStoreId = currentStoreId,
+                            )?.let { rate ->
+                                Text(
+                                    text = rate,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
                         }
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    // The version you want may not exist yet, and adding one is a fact about the
+                    // product, not about whichever version happened to be in hand.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val product = group.items.firstOrNull() ?: return@clickable
+                                variantMenu = null
+                                onAddType(product)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_add_type),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             },

@@ -23,6 +23,17 @@ class ShelfGroupsTest {
     }
 
     @Test
+    fun `three versions of one product are still one line`() {
+        val shelf = listOf(item("Milk", "Skimmed"), item("Milk", "Full Fat"), item("Milk", "Oat"))
+
+        val groups = shelfGroups(shelf)
+
+        assertEquals(1, groups.size)
+        assertEquals(listOf("Full Fat", "Oat", "Skimmed"), groups.single().variants)
+        assertEquals(3, groups.single().items.size)
+    }
+
+    @Test
     fun `a product with one version keeps its row and its type`() {
         val groups = shelfGroups(listOf(item("Bread", "Wholemeal")))
 

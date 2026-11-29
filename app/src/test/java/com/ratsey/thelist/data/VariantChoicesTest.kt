@@ -17,6 +17,21 @@ class VariantChoicesTest {
     }
 
     @Test
+    fun `every version is offered, however many there are`() {
+        val shelf = listOf(
+            item("Milk", "Skimmed"),
+            item("Milk", "Full Fat"),
+            item("Milk", "Oat"),
+            item("Milk", "Soy"),
+        )
+
+        assertEquals(
+            listOf("Full Fat", "Oat", "Skimmed", "Soy"),
+            variantChoices(shelf, shelf.first()),
+        )
+    }
+
+    @Test
     fun `one version means there is nothing to ask`() {
         val shelf = listOf(item("Milk", "Skimmed"), item("Bread", "Wholemeal"))
 
