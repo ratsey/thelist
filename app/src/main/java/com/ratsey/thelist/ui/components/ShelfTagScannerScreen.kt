@@ -279,11 +279,8 @@ fun ShelfTagScannerScreen(
             DebugPanel(
                 lines = debugLines,
                 bounds = debugBounds,
-                frameSize = debugFrameSize,
-                viewAspect = viewAspect,
-                frameWidth = FRAME_WIDTH,
-                frameHeight = FRAME_HEIGHT,
                 tag = reading,
+                onClose = { debugMode = false },
                 onCapture = {
                     capturedFrame?.let { bitmap ->
                         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -528,30 +525,48 @@ private fun framedBitmap(frame: ImageProxy, viewAspect: Float): Bitmap? {
 private fun DebugPanel(
     lines: List<TagLine>,
     bounds: List<Rect>,
-    frameSize: Size?,
-    viewAspect: Float,
-    frameWidth: Float,
-    frameHeight: Float,
     tag: ShelfTag?,
+    onClose: () -> Unit,
     onCapture: () -> Unit,
     captureConfirmation: String?,
 ) {
     val context = LocalContext.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.9f)),
-        verticalArrangement = Arrangement.Top,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // Bounding boxes overlaid on the live camera feed.
+        val frameSize = Size(maxWidth.value.toFloat(), maxHeight.value.toFloat())
+        val frameWidthPx = frameSize.width * FRAME_WIDTH
+        val frameHeightPx = frameSize.height * FRAME_HEIGHT
+        val frameLeft = frameSize.width * (1f - FRAME_WIDTH) / 2f
+        val frameTop = frameSize.height * (1f - FRAME_HEIGHT) / 2f
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRoundRect(
+                color = Color.Blue.copy(alpha = 0.3f),
+                topLeft = Offset(frameLeft, frameTop),
+                size = Size(frameWidthPx, frameHeightPx),
+                cornerRadius = CornerRadius(16.dp.toPx()),
+                style = Stroke(width = 4.dp.toPx()),
+            )
+            bounds.forEachIndexed { index, rect ->
+                drawRoundRect(
+                    color = Color.Red.copy(alpha = 0.2f),
+                    topLeft = Offset(rect.left.toFloat(), rect.top.toFloat()),
+                    size = Size((rect.right - rect.left).toFloat(), (rect.bottom - rect.top).toFloat()),
+                    cornerRadius = CornerRadius(4.dp.toPx()),
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            }
+        }
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            IconButton(onClick = { /* handled by parent toggling debugMode */ }) {
+            IconButton(onClick = onClose) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = stringResource(R.string.action_close),
@@ -641,7 +656,7 @@ private fun DebugPanel(
                 color = Color.Green,
             )
         }
-    }
+    } // BoxWithConstraints
 }
 
 /**
