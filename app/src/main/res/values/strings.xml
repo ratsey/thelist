@@ -171,7 +171,7 @@
     <string name="tag_scan_debug_title">Debug — OCR readout</string>
     <string name="tag_scan_debug_ocr">Raw OCR lines</string>
     <string name="tag_scan_debug_parsed">Parsed result</string>
-    <string name="tag_scan_debug_result">Price %1$s · Rate %2$s · Pack %3$s</string>
+    <string name="tag_scan_debug_result">Name %4$s · Price %1$s · Rate %2$s · Pack %3$s</string>
     <string name="tag_scan_debug_no_result">No price parsed yet</string>
     <string name="tag_scan_debug_capture">Capture frame + OCR</string>
     <string name="price_prompt_stop_title">Stop asking for prices?</string>

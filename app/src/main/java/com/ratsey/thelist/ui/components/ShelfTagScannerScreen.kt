@@ -126,6 +126,7 @@ fun ShelfTagScannerScreen(
     var reading by remember { mutableStateOf<ShelfTag?>(null) }
     var debugMode by remember { mutableStateOf(false) }
     var debugLines by remember { mutableStateOf<List<TagLine>>(emptyList()) }
+    var debugCapture by remember { mutableStateOf<String?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted = it }
@@ -209,6 +210,23 @@ fun ShelfTagScannerScreen(
             DebugPanel(
                 lines = debugLines,
                 tag = reading,
+                onCapture = {
+                    val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                        .format(java.util.Date())
+                    val dir = context.getExternalFilesDir(null) ?: context.filesDir
+                    val captureDir = java.io.File(dir, "tag_captures").apply { mkdirs() }
+                    val txtFile = java.io.File(captureDir, "tag_$timestamp.txt")
+                    txtFile.outputStream().use { out ->
+                        out.write(("OCR capture $timestamp\n\n").toByteArray())
+                        debugLines.forEachIndexed { index, line ->
+                            out.write(("Line $index (height=${line.height}): ${line.text}\n").toByteArray())
+                        }
+                        val parsedTag = readShelfTag(debugLines)
+                        out.write("\nParsed: price=${parsedTag?.price}, rate=${parsedTag?.rate?.let { "${it.per} ${it.label}" }}, pack=${parsedTag?.pack}, name=${parsedTag?.productName}\n".toByteArray())
+                    }
+                    debugCapture = "Saved: ${txtFile.name}"
+                },
+                captureConfirmation = debugCapture,
                 onClose = { debugMode = false },
             )
         }
@@ -500,6 +518,8 @@ private fun TagPill(label: String, value: String) {
 private fun DebugPanel(
     lines: List<TagLine>,
     tag: ShelfTag?,
+    onCapture: () -> Unit,
+    captureConfirmation: String?,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -586,6 +606,20 @@ private fun DebugPanel(
                     text = stringResource(R.string.tag_scan_debug_no_result),
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.Red,
+                )
+            }
+
+            // Capture button: saves the current OCR lines to a file I can pull via USB.
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onCapture) {
+                Text(stringResource(R.string.tag_scan_debug_capture))
+            }
+            captureConfirmation?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.Green,
                 )
             }
         }
