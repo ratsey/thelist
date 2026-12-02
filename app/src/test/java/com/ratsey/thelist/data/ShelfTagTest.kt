@@ -206,4 +206,84 @@ class ShelfTagTest {
         assertEquals("500 ml", tag?.pack)
         assertEquals(7.52, tag?.price!!, 0.0001)
     }
+
+    @Test
+    fun `a Walmart multi-grain tag reads the retail price and unit rate`() {
+        // Transcribed from the photographed Walmart digital shelf label:
+        // GV MULTI GRAIN WP | 14 | RETAIL PRICE | $2.88 | UNIT PRICE $1.92 | PER LB | SNAP | FAC 2 CAP 10 2053
+        val tag = readShelfTag(
+            listOf(
+                TagLine("GV MULTI GRAIN WP", 20),
+                TagLine("RETAIL PRICE", 22),
+                TagLine("$2.88", 88),
+                TagLine("UNIT PRICE", 20),
+                TagLine("$1.92", 44),
+                TagLine("PER LB", 18),
+                TagLine("FAC 2 CAP 10 2053", 16),
+            ),
+        )
+
+        assertEquals(2.88, tag?.price!!, 0.0001)
+        assertEquals(1.92, tag.rate!!.per, 0.0001)
+        assertEquals("lb", tag.rate!!.label)
+        assertEquals("1.5 lb", tag.pack)
+    }
+
+    @Test
+    fun `rate and price on one line still separate`() {
+        // OCR sometimes keeps "UNIT PRICE $1.92 PER LB" on one line instead of splitting it.
+        val tag = readShelfTag(
+            listOf(
+                TagLine("GV MULTI GRAIN WP", 20),
+                TagLine("RETAIL PRICE", 22),
+                TagLine("$2.88", 88),
+                TagLine("UNIT PRICE $1.92 PER LB", 44),
+                TagLine("FAC 2 CAP 10 2053", 16),
+            ),
+        )
+
+        assertEquals(2.88, tag?.price!!, 0.0001)
+        assertEquals(1.92, tag.rate!!.per, 0.0001)
+        assertEquals("lb", tag.rate!!.label)
+    }
+
+    @Test
+    fun `spaced cents from OCR still read as price`() {
+        // Recognition sometimes prints raised cents with a space: "$2 88" instead of "$2.88".
+        val tag = readShelfTag(
+            listOf(
+                TagLine("GV MULTI GRAIN WP", 20),
+                TagLine("RETAIL PRICE", 22),
+                TagLine("$2 88", 88),
+                TagLine("UNIT PRICE", 20),
+                TagLine("$1 92", 44),
+                TagLine("PER LB", 18),
+            ),
+        )
+
+        assertEquals(2.88, tag?.price!!, 0.0001)
+        assertEquals(1.92, tag.rate!!.per, 0.0001)
+    }
+
+    @Test
+    fun `bin number and snap chip between lines do not break reading`() {
+        // OCR picks up the bin number and SNAP chip as their own lines.
+        val tag = readShelfTag(
+            listOf(
+                TagLine("GV MULTI GRAIN WP", 20),
+                TagLine("14", 14),
+                TagLine("RETAIL PRICE", 22),
+                TagLine("$2.88", 88),
+                TagLine("UNIT PRICE", 20),
+                TagLine("$1.92", 44),
+                TagLine("PER LB", 18),
+                TagLine("SNAP", 16),
+                TagLine("FAC 2 CAP 10 2053", 16),
+            ),
+        )
+
+        assertEquals(2.88, tag?.price!!, 0.0001)
+        assertEquals(1.92, tag.rate!!.per, 0.0001)
+        assertEquals("1.5 lb", tag.pack)
+    }
 }

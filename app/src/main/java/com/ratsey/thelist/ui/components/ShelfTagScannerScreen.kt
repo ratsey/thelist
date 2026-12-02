@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.net.Uri
+import android.provider.MediaStore
 import android.util.Size as CameraSize
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material3.Button
@@ -48,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
@@ -77,6 +82,13 @@ import com.ratsey.thelist.data.readShelfTag
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 
 /**
  * The whole screen while a shelf label is being read.
@@ -112,6 +124,18 @@ fun ShelfTagScannerScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted = it }
+    val scope = rememberCoroutineScope()
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri: Uri? ->
+        uri?.let { pickedUri ->
+            scope.launch {
+                processPickedImage(context, pickedUri) { tag ->
+                    reading = tag
+                }
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         if (!granted) permissionLauncher.launch(Manifest.permission.CAMERA)
     }
@@ -164,6 +188,14 @@ fun ShelfTagScannerScreen(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = stringResource(R.string.action_close),
+                    tint = Color.White,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            IconButton(onClick = { imagePicker.launch("image/*") }) {
+                Icon(
+                    imageVector = Icons.Rounded.Image,
+                    contentDescription = stringResource(R.string.tag_scan_from_photo),
                     tint = Color.White,
                 )
             }
@@ -361,9 +393,11 @@ private fun TagCamera(
     }
 }
 
-/** The box the label is fitted to: 88% of the width, 22% of the height, centred. */
+/** The box the label is fitted to: 88% of the width, 40% of the height, centred. A shelf tag
+ * stands taller than a barcode, so the aim box needs more vertical room to keep the whole label
+ * inside the crop — product name at the top, price and rate below it. */
 private const val FRAME_WIDTH = 0.88f
-private const val FRAME_HEIGHT = 0.22f
+private const val FRAME_HEIGHT = 0.40f
 
 /**
  * The aim: a lit box with the shelf around it dimmed, so the label is held where it is read.
@@ -425,4 +459,42 @@ private fun framedBitmap(frame: ImageProxy, viewAspect: Float): Bitmap? {
     val h = (FRAME_HEIGHT * visibleHeight * height).toInt().coerceAtMost(height - y)
     if (w < 16 || h < 16) return upright
     return Bitmap.createBitmap(upright, x, y, w, h).also { if (it !== upright) upright.recycle() }
+}
+
+/** Converts a Play Services Task into a suspending call. */
+private suspend fun <T> suspendTask(task: Task<T>): T = suspendCancellableCoroutine { cont ->
+    task.addOnSuccessListener { cont.resume(it) }
+    task.addOnFailureListener { cont.resumeWithException(it) }
+    task.addOnCanceledListener { cont.cancel() }
+}
+
+/** Opens a photo the shopper already has, reads its shelf tag through OCR, and reports it back. */
+private suspend fun processPickedImage(
+    context: android.content.Context,
+    uri: android.net.Uri,
+    onRead: (ShelfTag) -> Unit,
+) {
+    val bitmap = android.provider.MediaStore.Images.Media.getBitmap(
+        context.contentResolver,
+        uri,
+    )
+    val input = InputImage.fromBitmap(bitmap, 0)
+    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
+    try {
+        val text = suspendTask(recognizer.process(input))
+        val lines = text.textBlocks.flatMap { block -> block.lines }
+            .map { line -> TagLine(line.text, line.boundingBox?.height() ?: 0) }
+        val tag = readShelfTag(lines)
+        if (tag?.price != null) {
+            withContext(Dispatchers.Main) {
+                onRead(tag)
+            }
+        }
+    } catch (e: Exception) {
+        // A photo that isn't a shelf tag, or text the model can't read — the camera is the fallback.
+    } finally {
+        recognizer.close()
+        bitmap.recycle()
+    }
 }
