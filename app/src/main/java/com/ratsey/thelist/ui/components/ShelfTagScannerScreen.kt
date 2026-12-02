@@ -4,8 +4,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
-import android.net.Uri
-import android.provider.MediaStore
 import android.util.Size as CameraSize
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,7 +34,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material3.Button
@@ -51,7 +48,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,7 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
@@ -82,29 +77,20 @@ import com.ratsey.thelist.data.readShelfTag
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 
 /**
  * The whole screen while a shelf label is being read.
  *
  * The camera looks at the tag itself rather than at the product: the price is printed there in the
- * largest type on the shelf, and reading it needs nothing from the retailer or the network. It stops
- * when two frames agree on the same price, because one frame's misread digit is a wrong price and
- * the second look is nearly free.
+ * largest type on the shelf, and reading it needs nothing from the retailer or the network.
  *
- * While it works, the pill at the bottom repeats the tallest line it has read, so a label it cannot
- * price still shows whether the camera is reading the tag at all. The box in the middle is both the
- * aim and the crop: only what is inside it is read.
+ * OCR on a live camera frame is never perfect — one frame can drop a digit or read the unit price
+ * instead of the retail price — so the screen waits for two frames to agree on the same price
+ * (rounded to cents) before it offers the result. While it waits, the pill repeats the tallest line
+ * it has read so the shopper can see the camera is actually looking at the tag.
  *
- * The two decisions are announced separately. The first frame to price the label puts the figure in
- * the pill and offers it as a button; the second frame agreeing closes the screen and lands in the
- * prompt. Nothing is saved either way without a tap on Save there.
+ * The box in the middle is both the aim and the crop: only what is inside it is read. Nothing is
+ * saved without a tap on "Use" in the prompt that follows.
  */
 @Composable
 fun ShelfTagScannerScreen(
@@ -124,18 +110,6 @@ fun ShelfTagScannerScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted = it }
-    val scope = rememberCoroutineScope()
-    val imagePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent(),
-    ) { uri: Uri? ->
-        uri?.let { pickedUri ->
-            scope.launch {
-                processPickedImage(context, pickedUri) { tag ->
-                    reading = tag
-                }
-            }
-        }
-    }
     LaunchedEffect(Unit) {
         if (!granted) permissionLauncher.launch(Manifest.permission.CAMERA)
     }
@@ -192,14 +166,6 @@ fun ShelfTagScannerScreen(
                 )
             }
             Spacer(Modifier.width(4.dp))
-            IconButton(onClick = { imagePicker.launch("image/*") }) {
-                Icon(
-                    imageVector = Icons.Rounded.Image,
-                    contentDescription = stringResource(R.string.tag_scan_from_photo),
-                    tint = Color.White,
-                )
-            }
-            Spacer(Modifier.width(4.dp))
             Text(
                 text = stringResource(R.string.tag_scan_title),
                 style = MaterialTheme.typography.titleMedium,
@@ -218,9 +184,8 @@ fun ShelfTagScannerScreen(
             val readPrice = read?.price
             val readRate = read?.rate
             if (read != null && readPrice != null) {
-                // One frame is enough for a shopper to look at, and waiting for a second is their
-                // choice rather than a requirement: the button takes the reading the prompt would
-                // have opened with, and Save there is still the only thing that stores it.
+                // Two frames agreeing on the same price (to the cent) is enough to offer it. The
+                // shopper still taps "Use" and then "Save" in the prompt before anything is stored.
                 Button(onClick = { onTag(read) }) {
                     Text(
                         stringResource(
@@ -248,8 +213,6 @@ fun ShelfTagScannerScreen(
                     )
                     Text(
                         text = if (readPrice != null && readRate != null) {
-                            // The rate is the half that used to be invisible: the label prints it
-                            // and the row keeps it, so say it while the tag is being read.
                             stringResource(
                                 R.string.tag_scan_reading_rate,
                                 formatMoney(readPrice, LocalCurrency.current),
@@ -314,8 +277,9 @@ private fun TagCamera(
         // Frame state is touched from the analyzer thread and from the listeners' main thread.
         val done = AtomicBoolean(false)
         val busy = AtomicBoolean(false)
-        // Every price read so far. The second frame that agrees need not be its neighbour: a frame
-        // that reads nothing is the camera moving, not a disagreement about the digits.
+        // Prices read so far, rounded to cents. OCR can drop a digit or read the unit price beside
+        // the retail price, so two frames must agree on the same price to the cent before the
+        // result is offered. A frame that reads nothing is camera motion, not a disagreement.
         val agreed = ConcurrentHashMap<Double, ShelfTag>()
 
         providerFuture.addListener({
@@ -362,7 +326,9 @@ private fun TagCamera(
                             ?.let { latestOnSeen.value(it) }
                         val tag = readShelfTag(lines)
                         val price = tag?.price ?: return@addOnSuccessListener
-                        if (agreed.putIfAbsent(price, tag) != null) {
+                        // Round to cents so $2.88 and $2.8801 from two frames count as the same.
+                        val cents = Math.round(price * 100.0) / 100.0
+                        if (agreed.putIfAbsent(cents, tag) != null) {
                             done.set(true)
                             latestOnTag.value(tag)
                         } else {
@@ -459,42 +425,4 @@ private fun framedBitmap(frame: ImageProxy, viewAspect: Float): Bitmap? {
     val h = (FRAME_HEIGHT * visibleHeight * height).toInt().coerceAtMost(height - y)
     if (w < 16 || h < 16) return upright
     return Bitmap.createBitmap(upright, x, y, w, h).also { if (it !== upright) upright.recycle() }
-}
-
-/** Converts a Play Services Task into a suspending call. */
-private suspend fun <T> suspendTask(task: Task<T>): T = suspendCancellableCoroutine { cont ->
-    task.addOnSuccessListener { cont.resume(it) }
-    task.addOnFailureListener { cont.resumeWithException(it) }
-    task.addOnCanceledListener { cont.cancel() }
-}
-
-/** Opens a photo the shopper already has, reads its shelf tag through OCR, and reports it back. */
-private suspend fun processPickedImage(
-    context: android.content.Context,
-    uri: android.net.Uri,
-    onRead: (ShelfTag) -> Unit,
-) {
-    val bitmap = android.provider.MediaStore.Images.Media.getBitmap(
-        context.contentResolver,
-        uri,
-    )
-    val input = InputImage.fromBitmap(bitmap, 0)
-    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-
-    try {
-        val text = suspendTask(recognizer.process(input))
-        val lines = text.textBlocks.flatMap { block -> block.lines }
-            .map { line -> TagLine(line.text, line.boundingBox?.height() ?: 0) }
-        val tag = readShelfTag(lines)
-        if (tag?.price != null) {
-            withContext(Dispatchers.Main) {
-                onRead(tag)
-            }
-        }
-    } catch (e: Exception) {
-        // A photo that isn't a shelf tag, or text the model can't read — the camera is the fallback.
-    } finally {
-        recognizer.close()
-        bitmap.recycle()
-    }
 }
