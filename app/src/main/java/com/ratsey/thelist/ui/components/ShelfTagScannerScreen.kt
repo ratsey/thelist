@@ -43,8 +43,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +55,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -63,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -87,6 +92,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -125,6 +131,7 @@ fun ShelfTagScannerScreen(
         )
     }
     var reading by remember { mutableStateOf<ShelfTag?>(null) }
+    var priceText by remember { mutableStateOf("") }
     var debugMode by remember { mutableStateOf(false) }
     var debugLines by remember { mutableStateOf<List<TagLine>>(emptyList()) }
     var debugCapture by remember { mutableStateOf<String?>(null) }
@@ -140,7 +147,13 @@ fun ShelfTagScannerScreen(
         if (granted) {
             TagCamera(
                 onTag = onTag,
-                onRead = { reading = it },
+                onRead = { tag ->
+                    reading = tag
+                    // Fill the price field live as the scanner reads it.
+                    tag?.price?.let { price ->
+                        priceText = String.format(Locale.US, "%.2f", price)
+                    }
+                },
                 onDebug = { lines ->
                     debugLines = lines
                 },
@@ -236,7 +249,7 @@ fun ShelfTagScannerScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 28.dp),
+                .padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val read = reading
@@ -244,19 +257,6 @@ fun ShelfTagScannerScreen(
             val readRate = read?.rate
             val readName = read?.productName
             val readPack = read?.pack
-
-            // The "Use" button appears once two frames agree on the price (to the cent).
-            if (read != null && readPrice != null) {
-                Button(onClick = { onTag(read) }) {
-                    Text(
-                        stringResource(
-                            R.string.tag_scan_use,
-                            formatMoney(readPrice, LocalCurrency.current),
-                        ),
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-            }
 
             // Individual pills for each field the parser has identified from this frame.
             // Pills appear as soon as their value is read; they change as the camera moves but
@@ -279,6 +279,51 @@ fun ShelfTagScannerScreen(
             ) {
                 items(pillItems, key = { it.first }) { (label, value) ->
                     TagPill(label = label, value = value)
+                }
+            }
+
+            // The scanned price fills this field live; the shopper can adjust it before saving.
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = priceText,
+                onValueChange = { priceText = it },
+                label = { Text(stringResource(R.string.placement_price)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            )
+
+            // Save uses the field, not the parsed tag — the shopper may have corrected it.
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val parsedPrice = priceText.toDoubleOrNull()
+                Button(
+                    onClick = {
+                        val tag = reading
+                        onTag(
+                            ShelfTag(
+                                productName = tag?.productName,
+                                price = parsedPrice,
+                                pack = tag?.pack,
+                                rate = tag?.rate,
+                            )
+                        )
+                    },
+                    enabled = parsedPrice != null,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+                TextButton(
+                    onClick = onClose,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         }
@@ -330,6 +375,9 @@ private fun TagCamera(
         // When the retail price first stabilised (two frames agreed). From that moment the
         // scanner gives the unit price up to 2 seconds to arrive before accepting without it.
         val priceStabilisedAt = AtomicLong(0L)
+        // The accumulated reading: fields that have been read stay on screen even when a later
+        // frame doesn't catch them. A price read once doesn't vanish because the camera moved.
+        val accumulated = AtomicReference<ShelfTag?>(null)
 
         providerFuture.addListener({
             val bound = providerFuture.get()
@@ -380,10 +428,19 @@ private fun TagCamera(
                         // live via adb while the phone is connected.
                         android.util.Log.d("ShelfTagOCR", "lines=${lines.map { "${it.text}|${it.height}" }}")
                         android.util.Log.d("ShelfTagOCR", "parsed=price:${tag?.price} rate:${tag?.rate?.let { "${it.per} ${it.label}" }} pack:${tag?.pack} name:${tag?.productName}")
-                        // Always hand back whatever the parser found — product name, rate, pack —
-                        // even without a price, so the pills show live feedback on what's being read.
+                        // Merge what this frame read with what earlier frames already caught:
+                        // a field that was read once stays on screen even when a later frame
+                        // doesn't see it, so the pills lock on instead of flickering.
                         if (tag != null) {
-                            latestOnRead.value(tag)
+                            val previous = accumulated.get()
+                            val merged = ShelfTag(
+                                productName = tag.productName ?: previous?.productName,
+                                price = tag.price ?: previous?.price,
+                                pack = tag.pack ?: previous?.pack,
+                                rate = tag.rate ?: previous?.rate,
+                            )
+                            accumulated.set(merged)
+                            latestOnRead.value(merged)
                         }
                         // In debug mode, hand back the raw OCR lines so the shopper can see exactly
                         // what ML Kit read from this frame.
@@ -393,29 +450,12 @@ private fun TagCamera(
                         val price = tag?.price ?: return@addOnSuccessListener
                         // Round to cents so $2.88 and $2.8801 from two frames count as the same.
                         val cents = Math.round(price * 100.0) / 100.0
-                        // Record when the price first stabilised (two frames agreed on it).
-                        if (agreed.putIfAbsent(cents, tag) != null && priceStabilisedAt.get() == 0L) {
-                            priceStabilisedAt.set(System.currentTimeMillis())
-                        }
-
-                        // Smart acceptance: once the retail price has stabilised, decide when to
-                        // offer the result. A tag that prints "UNIT PRICE" gets up to 2 seconds
-                        // for the smaller rate digits to be read — if they arrive, they land in
-                        // the prompt with the price. A tag without a unit price section accepts
-                        // immediately. The shopper can always tap "Use" to accept early or
-                        // "Close" to skip.
-                        if (priceStabilisedAt.get() > 0L) {
-                            val hasUnitPriceLabel = lines.any {
-                                it.text.uppercase().contains("UNIT")
-                            }
-                            val ratePending = hasUnitPriceLabel && tag?.rate == null
-                            val waited = System.currentTimeMillis() - priceStabilisedAt.get()
-
-                            if (!ratePending || waited > 2000L) {
-                                done.set(true)
-                                latestOnTag.value(tag ?: return@addOnSuccessListener)
-                            }
-                        }
+                        // Track when the price first stabilised (two frames agreed on it) so
+                        // the UI can show a confirmed pill, but never auto-close the scanner.
+                        // The shopper sees the pills update live and taps "Use" when ready —
+                        // the scanner closing automatically cut short the moment they were
+                        // reading the values.
+                        agreed.putIfAbsent(cents, tag)
                     }
                     .addOnCompleteListener {
                         enhanced?.let { if (it !== framed) it.recycle() }

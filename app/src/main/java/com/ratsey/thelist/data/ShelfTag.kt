@@ -158,13 +158,15 @@ fun readShelfTag(lines: List<TagLine>): ShelfTag? {
     }
 
     // "UNIT PRICE $7.12 PER PT" prices a pint, not the bottle on the shelf: a rate is never the
-    // price someone pays.
+    // price someone pays. If the only figure on the tag is a rate — the camera caught the unit
+    // price but not the retail price — there is no retail price to offer, not a fallback to
+    // the rate.
     val nonRateFigures = figures.filterNot(::isRate)
     val named = nonRateFigures.filter { figure ->
         PRICE_LINE.containsMatchIn(upper[figure.line]) ||
             PRICE_LINE.containsMatchIn(upper.getOrNull(figure.line - 1).orEmpty())
     }
-    val best = (named.ifEmpty { nonRateFigures.ifEmpty { figures } }).maxByOrNull { it.height } ?: return null
+    val best = (named.ifEmpty { nonRateFigures }).maxByOrNull { it.height } ?: return null
 
     val ratePrice = figures.firstOrNull(::isRate)
     val unit = UNIT_WORD.find(upper.joinToString(" "))?.groupValues?.get(1)
