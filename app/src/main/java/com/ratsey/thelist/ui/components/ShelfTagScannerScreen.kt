@@ -333,14 +333,15 @@ private fun TagCamera(
             val preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
-            // A shelf label is small print read at arm's length, and the default analysis frame is
-            // 640x480: the cents end up a few pixels tall, below what the model can recognise.
+            // A shelf label is small print read at arm's length. 1920x1080 gives the large price
+            // digits enough pixels for ML Kit to tell a 2 from a 9; at 1280x720 the curved top of
+            // the 2 blurs into a 9 on Walmart's digital display font.
             val analysis = ImageAnalysis.Builder()
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
                         .setResolutionStrategy(
                             ResolutionStrategy(
-                                CameraSize(1280, 720),
+                                CameraSize(1920, 1080),
                                 ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
                             ),
                         )
@@ -360,7 +361,11 @@ private fun TagCamera(
                 // Only the framed part of the frame is read: fitting the label to the box puts its
                 // print in front of the model instead of a metre of shelf either side of it.
                 val framed = runCatching { framedBitmap(frame, latestAspect.value) }.getOrNull()
-                val input = framed?.let { InputImage.fromBitmap(it, 0) }
+                // Sharpen the contrast so ML Kit can tell digits apart on a digital display:
+                // Walmart's e-ink tags print large digits that blur into each other at low contrast.
+                val enhanced = framed?.let { enhanceContrast(it) }
+                val input = enhanced?.let { InputImage.fromBitmap(it, 0) }
+                    ?: framed?.let { InputImage.fromBitmap(it, 0) }
                     ?: InputImage.fromMediaImage(media, frame.imageInfo.rotationDegrees)
                 reader.process(input)
                     .addOnSuccessListener { text ->
@@ -390,6 +395,7 @@ private fun TagCamera(
                         }
                     }
                     .addOnCompleteListener {
+                        enhanced?.let { if (it !== framed) it.recycle() }
                         framed?.recycle()
                         busy.set(false)
                         frame.close()
@@ -479,6 +485,62 @@ private fun framedBitmap(frame: ImageProxy, viewAspect: Float): Bitmap? {
     val h = (FRAME_HEIGHT * visibleHeight * height).toInt().coerceAtMost(height - y)
     if (w < 16 || h < 16) return upright
     return Bitmap.createBitmap(upright, x, y, w, h).also { if (it !== upright) upright.recycle() }
+}
+
+/**
+ * Pushes the contrast so dark text on a bright tag (or bright digits on a dark digital display)
+ * stands out for ML Kit. A histogram stretch: the darkest 5% maps to black, the brightest 5% to
+ * white, and everything between spreads across the full range. This helps ML Kit separate the
+ * curved top of a "2" from the loop of a "9" on Walmart's e-ink display.
+ */
+private fun enhanceContrast(source: Bitmap): Bitmap {
+    val width = source.width
+    val height = source.height
+    val pixels = IntArray(width * height)
+    source.getPixels(pixels, 0, width, 0, 0, width, height)
+
+    // Histogram of luminance.
+    val histogram = IntArray(256)
+    for (pixel in pixels) {
+        val r = (pixel shr 16) and 0xFF
+        val g = (pixel shr 8) and 0xFF
+        val b = pixel and 0xFF
+        val lum = (r * 299 + g * 587 + b * 114) / 1000
+        histogram[lum]++
+    }
+
+    // Find the 5% and 95% percentile luminance.
+    val total = width * height
+    val lowTarget = total / 20
+    val highTarget = total - lowTarget
+    var low = 0
+    var high = 255
+    var count = 0
+    for (i in 0..255) {
+        count += histogram[i]
+        if (count >= lowTarget) { low = i; break }
+    }
+    count = 0
+    for (i in 255 downTo 0) {
+        count += histogram[i]
+        if (count >= (total - highTarget)) { high = i; break }
+    }
+    if (low >= high) return source
+
+    // Stretch: map [low, high] to [0, 255].
+    val range = high - low
+    val out = IntArray(total)
+    for ((index, pixel) in pixels.withIndex()) {
+        val a = (pixel shr 24) and 0xFF
+        val r = (pixel shr 16) and 0xFF
+        val g = (pixel shr 8) and 0xFF
+        val b = pixel and 0xFF
+        val nr = ((r - low) * 255 / range).coerceIn(0, 255)
+        val ng = ((g - low) * 255 / range).coerceIn(0, 255)
+        val nb = ((b - low) * 255 / range).coerceIn(0, 255)
+        out[index] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+    }
+    return Bitmap.createBitmap(out, width, height, Bitmap.Config.ARGB_8888)
 }
 
 /**
