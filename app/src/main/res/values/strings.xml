@@ -162,6 +162,13 @@
     <string name="tag_scan_read">Read from the shelf label — check it</string>
     <string name="tag_scan_rate">Label says %1$s</string>
     <string name="msg_tag_unreadable">Nothing readable on that label</string>
+    <string name="tag_scan_debug">Debug</string>
+    <string name="tag_scan_debug_title">Debug — OCR readout</string>
+    <string name="tag_scan_debug_ocr">Raw OCR lines</string>
+    <string name="tag_scan_debug_parsed">Parsed result</string>
+    <string name="tag_scan_debug_result">Price %1$s · Rate %2$s · Pack %3$s</string>
+    <string name="tag_scan_debug_no_result">No price parsed yet</string>
+    <string name="tag_scan_debug_capture">Capture frame + OCR</string>
     <string name="price_prompt_stop_title">Stop asking for prices?</string>
     <string name="price_prompt_stop_body">You\'ve skipped the last two price questions. You can still add a price any time by holding a row, or change this in Settings later.</string>
     <string name="price_prompt_stop_confirm">Stop asking</string>
