@@ -16,8 +16,9 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -63,7 +64,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -79,13 +79,19 @@ import com.ratsey.thelist.data.TagLine
 import com.ratsey.thelist.data.priceWithUnit
 import com.ratsey.thelist.data.readShelfTag
 import java.io.File
-import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 
 /**
  * The whole screen while a shelf label is being read.
@@ -93,13 +99,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The camera looks at the tag itself rather than at the product: the price is printed there in the
  * largest type on the shelf, and reading it needs nothing from the retailer or the network.
  *
- * OCR on a live camera frame is never perfect — one frame can drop a digit or read the unit price
- * instead of the retail price — so the screen waits for two frames to agree on the same price
- * (rounded to cents) before it offers the result. While it waits, the pill repeats the tallest line
- * it has read so the shopper can see the camera is actually looking at the tag.
+ * OCR reads every line equally — product name, retail price, unit price, bin number, SNAP chip —
+ * so the parser separates them using context words (`RETAIL PRICE`, `UNIT PRICE`, `PER`). The
+ * scanner waits for two frames to agree on the same parsed result (price to the cent, plus rate)
+ * before offering it, because one frame's misread digit is a wrong price.
  *
- * The box in the middle is both the aim and the crop: only what is inside it is read. Nothing is
- * saved without a tap on "Use" in the prompt that follows.
+ * While it waits, the pill repeats what the parser has confidently identified: product name,
+ * retail price, and unit rate. Nothing is saved without a tap on "Use" in the prompt that follows.
+ *
+ * The box in the middle is both the aim and the crop: only what is inside it is read.
  */
 @Composable
 fun ShelfTagScannerScreen(
@@ -114,15 +122,7 @@ fun ShelfTagScannerScreen(
                 PackageManager.PERMISSION_GRANTED,
         )
     }
-    var seen by remember { mutableStateOf<String?>(null) }
     var reading by remember { mutableStateOf<ShelfTag?>(null) }
-    var debugMode by remember { mutableStateOf(false) }
-    var debugCapture by remember { mutableStateOf<String?>(null) }
-    var debugLines by remember { mutableStateOf<List<TagLine>>(emptyList()) }
-    var debugBounds by remember { mutableStateOf<List<Rect>>(emptyList()) }
-    var debugFrameSize by remember { mutableStateOf<Size?>(null) }
-    var capturedFrame by remember { mutableStateOf<Bitmap?>(null) }
-    var capturedLines by remember { mutableStateOf<List<TagLine>>(emptyList()) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted = it }
@@ -135,18 +135,7 @@ fun ShelfTagScannerScreen(
         if (granted) {
             TagCamera(
                 onTag = onTag,
-                onSeen = { seen = it },
                 onRead = { reading = it },
-                onDebug = { lines, bounds, frameSize ->
-                    debugLines = lines
-                    debugBounds = bounds
-                    debugFrameSize = frameSize
-                },
-                onCaptureFrame = { bitmap, lines ->
-                    capturedFrame = bitmap
-                    capturedLines = lines
-                },
-                debugMode = debugMode,
                 viewAspect = viewAspect,
             )
             TagFrame()
@@ -197,16 +186,6 @@ fun ShelfTagScannerScreen(
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
             )
-            Spacer(Modifier.width(8.dp))
-            IconButton(
-                onClick = { debugMode = !debugMode },
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.BugReport,
-                    contentDescription = stringResource(R.string.tag_scan_debug),
-                    tint = if (debugMode) Color.Yellow else Color.White,
-                )
-            }
         }
 
         Column(
@@ -219,9 +198,11 @@ fun ShelfTagScannerScreen(
             val read = reading
             val readPrice = read?.price
             val readRate = read?.rate
+            val readName = read?.productName
+            val readPack = read?.pack
+
+            // The "Use" button appears once two frames agree on the price (to the cent).
             if (read != null && readPrice != null) {
-                // Two frames agreeing on the same price (to the cent) is enough to offer it. The
-                // shopper still taps "Use" and then "Save" in the prompt before anything is stored.
                 Button(onClick = { onTag(read) }) {
                     Text(
                         stringResource(
@@ -232,78 +213,30 @@ fun ShelfTagScannerScreen(
                 }
                 Spacer(Modifier.height(10.dp))
             }
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Sell,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = if (readPrice != null && readRate != null) {
-                            stringResource(
-                                R.string.tag_scan_reading_rate,
-                                formatMoney(readPrice, LocalCurrency.current),
-                                priceWithUnit(
-                                    formatMoney(readRate.per, LocalCurrency.current),
-                                    readRate.label,
-                                ),
-                            )
-                        } else if (readPrice != null) {
-                            stringResource(
-                                R.string.tag_scan_reading,
-                                formatMoney(readPrice, LocalCurrency.current),
-                            )
-                        } else {
-                            seen?.let { stringResource(R.string.tag_scan_seeing, it) }
-                                ?: stringResource(R.string.tag_scan_hint)
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+
+            // Individual pills for each field the parser has identified from this frame.
+            // Pills appear as soon as their value is read; they change as the camera moves but
+            // give the shopper live feedback on what's being recognised. Not every tag prints
+            // every field — only the ones the label actually carries show up.
+            val pillItems = buildList {
+                readName?.let { add(Pair(stringResource(R.string.tag_pill_name), readName)) }
+                readPrice?.let { add(Pair(stringResource(R.string.tag_pill_price), formatMoney(readPrice, LocalCurrency.current))) }
+                readRate?.let { add(Pair(stringResource(R.string.tag_pill_unit), priceWithUnit(formatMoney(readRate.per, LocalCurrency.current), readRate.label))) }
+                readPack?.let { add(Pair(stringResource(R.string.tag_pill_pack), readPack)) }
+                if (read == null || (readPrice == null && readName == null && readRate == null && readPack == null)) {
+                    add(Pair(stringResource(R.string.tag_pill_hint), stringResource(R.string.tag_scan_hint)))
                 }
             }
-        }
-
-        if (debugMode) {
-            DebugPanel(
-                lines = debugLines,
-                bounds = debugBounds,
-                tag = reading,
-                onClose = { debugMode = false },
-                onCapture = {
-                    capturedFrame?.let { bitmap ->
-                        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                        val dir = context.getExternalFilesDir(null) ?: context.filesDir
-                        val captureDir = File(dir, "tag_captures").apply { mkdirs() }
-                        val pngFile = File(captureDir, "tag_$timestamp.png")
-                        val txtFile = File(captureDir, "tag_$timestamp.txt")
-                        pngFile.outputStream().use { out ->
-                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                        }
-                        txtFile.outputStream().use { out ->
-                            out.write(("OCR capture $timestamp\n\n").toByteArray())
-                            capturedLines.forEachIndexed { index, line ->
-                                out.write(("Line $index (height=${line.height}): ${line.text}\n").toByteArray())
-                            }
-                            val parsedTag = readShelfTag(capturedLines)
-                            out.write("\nParsed: price=${parsedTag?.price}, rate=${parsedTag?.rate?.let { "${it.per} ${it.label}" }}, pack=${parsedTag?.pack}\n".toByteArray())
-                        }
-                        debugCapture = "Saved: ${pngFile.name} + ${txtFile.name}"
-                    }
-                },
-                captureConfirmation = debugCapture,
-            )
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(pillItems, key = { it.first }) { (label, value) ->
+                    TagPill(label = label, value = value)
+                }
+            }
         }
     }
 }
@@ -311,11 +244,7 @@ fun ShelfTagScannerScreen(
 @Composable
 private fun TagCamera(
     onTag: (ShelfTag) -> Unit,
-    onSeen: (String?) -> Unit,
     onRead: (ShelfTag) -> Unit,
-    onDebug: (List<TagLine>, List<Rect>, Size?) -> Unit,
-    onCaptureFrame: (Bitmap, List<TagLine>) -> Unit,
-    debugMode: Boolean,
     viewAspect: Float,
 ) {
     val context = LocalContext.current
@@ -331,13 +260,9 @@ private fun TagCamera(
     // each time; keying the effect on them tore the camera down mid-scan and threw away every frame
     // read so far, so no two reads ever agreed. Read them through, and key on the lifecycle alone.
     val latestOnTag = rememberUpdatedState(onTag)
-    val latestOnSeen = rememberUpdatedState(onSeen)
     val latestOnRead = rememberUpdatedState(onRead)
-    val latestOnDebug = rememberUpdatedState(onDebug)
-    val latestOnCaptureFrame = rememberUpdatedState(onCaptureFrame)
     // A fold or a rotation can resize the preview without recreating the activity.
     val latestAspect = rememberUpdatedState(viewAspect)
-    val latestDebugMode = rememberUpdatedState(debugMode)
 
     DisposableEffect(lifecycleOwner) {
         val executor = ContextCompat.getMainExecutor(context)
@@ -394,19 +319,6 @@ private fun TagCamera(
                     .addOnSuccessListener { text ->
                         val lines = text.textBlocks.flatMap { block -> block.lines }
                             .map { line -> TagLine(line.text, line.boundingBox?.height() ?: 0) }
-                        val bounds = text.textBlocks.flatMap { block ->
-                            block.lines.map { line ->
-                                Rect(
-                                    (line.boundingBox?.left ?: 0).toFloat(),
-                                    (line.boundingBox?.top ?: 0).toFloat(),
-                                    (line.boundingBox?.right ?: 0).toFloat(),
-                                    (line.boundingBox?.bottom ?: 0).toFloat(),
-                                )
-                            }
-                        }
-                        lines.maxByOrNull { it.height }?.text?.trim()?.take(32)
-                            ?.takeIf { it.isNotEmpty() }
-                            ?.let { latestOnSeen.value(it) }
                         val tag = readShelfTag(lines)
                         val price = tag?.price ?: return@addOnSuccessListener
                         // Round to cents so $2.88 and $2.8801 from two frames count as the same.
@@ -416,13 +328,6 @@ private fun TagCamera(
                             latestOnTag.value(tag)
                         } else {
                             latestOnRead.value(tag)
-                        }
-                        // In debug mode, hand the raw OCR lines and bounding boxes back so the
-                        // shopper can see exactly what ML Kit read, and capture the frame for
-                        // offline review.
-                        if (latestDebugMode.value) {
-                            latestOnDebug.value(lines, bounds, null)
-                            framed?.let { latestOnCaptureFrame.value(it, lines) }
                         }
                     }
                     .addOnCompleteListener {
@@ -518,156 +423,33 @@ private fun framedBitmap(frame: ImageProxy, viewAspect: Float): Bitmap? {
 }
 
 /**
- * Debug panel: shows the raw OCR lines ML Kit returned, the parsed tag, and a capture button to
- * save the frame + OCR text for offline evaluation. Only visible when debug mode is on.
+ * One recognised shelf-tag field shown as a pill: label on the left, value on the right. Appears
+ * as soon as the parser identifies the field from a frame; the value changes as the camera moves
+ * and the parser re-reads, giving the shopper live feedback on what's being recognised.
  */
 @Composable
-private fun DebugPanel(
-    lines: List<TagLine>,
-    bounds: List<Rect>,
-    tag: ShelfTag?,
-    onClose: () -> Unit,
-    onCapture: () -> Unit,
-    captureConfirmation: String?,
-) {
-    val context = LocalContext.current
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // Bounding boxes overlaid on the live camera feed.
-        val frameSize = Size(maxWidth.value.toFloat(), maxHeight.value.toFloat())
-        val frameWidthPx = frameSize.width * FRAME_WIDTH
-        val frameHeightPx = frameSize.height * FRAME_HEIGHT
-        val frameLeft = frameSize.width * (1f - FRAME_WIDTH) / 2f
-        val frameTop = frameSize.height * (1f - FRAME_HEIGHT) / 2f
-
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRoundRect(
-                color = Color.Blue.copy(alpha = 0.3f),
-                topLeft = Offset(frameLeft, frameTop),
-                size = Size(frameWidthPx, frameHeightPx),
-                cornerRadius = CornerRadius(16.dp.toPx()),
-                style = Stroke(width = 4.dp.toPx()),
-            )
-            bounds.forEachIndexed { index, rect ->
-                drawRoundRect(
-                    color = Color.Red.copy(alpha = 0.2f),
-                    topLeft = Offset(rect.left.toFloat(), rect.top.toFloat()),
-                    size = Size((rect.right - rect.left).toFloat(), (rect.bottom - rect.top).toFloat()),
-                    cornerRadius = CornerRadius(4.dp.toPx()),
-                    style = Stroke(width = 2.dp.toPx()),
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            IconButton(onClick = onClose) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.action_close),
-                    tint = Color.White,
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = stringResource(R.string.tag_scan_debug_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-            )
-        }
-
-        // Raw OCR lines
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.tag_scan_debug_ocr),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.8f),
-            )
-            Spacer(Modifier.height(4.dp))
-            lines.forEachIndexed { index, line ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Line $index: ${line.text}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.LightGray,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "(h=${line.height})",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.5f),
-                    )
-                }
-                Divider(color = Color.White.copy(alpha = 0.2f), thickness = 0.5.dp)
-            }
-
-            // Parsed result
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.tag_scan_debug_parsed),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.8f),
-            )
-            Spacer(Modifier.height(4.dp))
-            tag?.let {
-                Text(
-                    text = stringResource(
-                        R.string.tag_scan_debug_result,
-                        formatMoney(it.price ?: 0.0, LocalCurrency.current),
-                        it.rate?.let { "${it.per} ${it.label}" } ?: "none",
-                        it.pack ?: "none",
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.Green,
-                )
-            } ?: run {
-                Text(
-                    text = stringResource(R.string.tag_scan_debug_no_result),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.Red,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // Capture button
-        Button(onClick = onCapture) {
-            Text(stringResource(R.string.tag_scan_debug_capture))
-        }
-
-        captureConfirmation?.let {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.Green,
-            )
-        }
-    } // BoxWithConstraints
-}
-
-/**
- * Divider helper kept inline for the debug panel.
- */
-@Composable
-private fun Divider(color: Color, thickness: Dp) {
-    androidx.compose.foundation.layout.Spacer(
+private fun TagPill(label: String, value: String) {
+    Row(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(thickness)
-            .background(color),
-    )
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .background(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(20.dp),
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }

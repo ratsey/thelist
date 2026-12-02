@@ -9,9 +9,17 @@ import kotlin.math.round
  * The label is the most trustworthy price in the shop and the only one that needs no network, which
  * is why reading it is worth the fuss. A misread digit is a wrong price, though, so this is always
  * something to show for confirmation — never something to save on its own.
+ *
+ * The parser now separates three things a label prints: the product name, the retail price you
+ * actually pay, and the unit price printed beside it. OCR reads every line equally, so the parser
+ * uses context words (`RETAIL PRICE`, `UNIT PRICE`, `PER`) to tell them apart rather than trusting
+ * whichever line happens to be tallest in any one frame.
  */
 data class ShelfTag(
-    /** The retail price: the big figure, not the rate printed beside it. */
+    /** The product name the label prints, e.g. "GV MULTI GRAIN WP". Null when it can't be told
+     * from a price or rate line. */
+    val productName: String? = null,
+    /** The retail price: the big figure you pay at the till, not the rate beside it. */
     val price: Double?,
     /** What that price buys when the label prints it ("17 oz"); null when it does not. */
     val pack: String? = null,
@@ -69,6 +77,9 @@ private val PRICE_LINE = Regex("""\b(PRICE|RETAIL|ROLLBACK|NOW)\b""")
 /** The unit a rate is quoted in: `PER PT`, or `7.12/PT` where the label prints them on one line. */
 private val UNIT_WORD = Regex("""(?:PER\s+|/\s?)(FL\.?\s?OZ|[A-Z]{1,3})(?![A-Z])""")
 
+/** Chips and shelf furniture that are never the product name: SNAP, FAC, CAP, bin numbers. */
+private val NOT_NAME = Regex("""\b(SNAP|FAC|CAP)\b""")
+
 /**
  * A pack size printed beside the product name: `17 OZ`, `500 ML`, `1.5 L`. Longest unit first, so
  * `1 GAL` is a gallon rather than a gram followed by nonsense.
@@ -81,6 +92,8 @@ private val PACK = Regex(
  * Reads a price tag from the lines a camera made of it.
  *
  * Three decisions, each with a reason a shopper would recognise:
+ * - the **product name** is the first line that isn't a price label, money figure, bare number,
+ *   SNAP chip, or FAC/CAP shelf furniture;
  * - the **price** is the biggest figure that is not part of the rate block, because that is the
  *   number printed largest on the shelf edge;
  * - the **pack** is only taken when the label spells out a unit the app knows, because a size it
@@ -130,12 +143,12 @@ fun readShelfTag(lines: List<TagLine>): ShelfTag? {
 
     // "UNIT PRICE $7.12 PER PT" prices a pint, not the bottle on the shelf: a rate is never the
     // price someone pays.
-    val priced = figures.filterNot(::isRate)
-    val named = priced.filter { figure ->
+    val nonRateFigures = figures.filterNot(::isRate)
+    val named = nonRateFigures.filter { figure ->
         PRICE_LINE.containsMatchIn(upper[figure.line]) ||
             PRICE_LINE.containsMatchIn(upper.getOrNull(figure.line - 1).orEmpty())
     }
-    val best = (named.ifEmpty { priced.ifEmpty { figures } }).maxByOrNull { it.height } ?: return null
+    val best = (named.ifEmpty { nonRateFigures.ifEmpty { figures } }).maxByOrNull { it.height } ?: return null
 
     val ratePrice = figures.firstOrNull(::isRate)
     val unit = UNIT_WORD.find(upper.joinToString(" "))?.groupValues?.get(1)
@@ -168,7 +181,25 @@ fun readShelfTag(lines: List<TagLine>): ShelfTag? {
     // figure on the shelf edge.
     val pack = printedPack ?: packFromRate(best.price, rate)
 
-    return ShelfTag(price = best.price, pack = pack, rate = rate)
+    // The product name: the first line that isn't a price label, money figure, bare number,
+    // SNAP chip, or FAC/CAP shelf furniture.
+    val productName = tagLines.indices.firstNotNullOfOrNull { i ->
+        val text = tagLines[i].text.trim()
+        val upperText = upper[i]
+        if (text.isBlank()) return@firstNotNullOfOrNull null
+        if (MONEY.containsMatchIn(bare[i]) || spacedCents(upper[i]).any()) {
+            return@firstNotNullOfOrNull null
+        }
+        if (PRICE_LINE.containsMatchIn(upperText) || RATE_LINE.containsMatchIn(upperText)) {
+            return@firstNotNullOfOrNull null
+        }
+        if (NOT_NAME.containsMatchIn(upperText)) return@firstNotNullOfOrNull null
+        if (upperText.length <= 2) return@firstNotNullOfOrNull null
+        if (upperText.all { it.isDigit() || it.isWhitespace() }) return@firstNotNullOfOrNull null
+        text
+    }
+
+    return ShelfTag(productName = productName, price = best.price, pack = pack, rate = rate)
 }
 
 /**

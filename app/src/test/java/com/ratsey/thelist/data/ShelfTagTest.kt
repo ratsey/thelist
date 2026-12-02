@@ -227,6 +227,7 @@ class ShelfTagTest {
         assertEquals(1.92, tag.rate!!.per, 0.0001)
         assertEquals("lb", tag.rate!!.label)
         assertEquals("1.5 lb", tag.pack)
+        assertEquals("GV MULTI GRAIN WP", tag.productName)
     }
 
     @Test
@@ -285,5 +286,49 @@ class ShelfTagTest {
         assertEquals(2.88, tag?.price!!, 0.0001)
         assertEquals(1.92, tag.rate!!.per, 0.0001)
         assertEquals("1.5 lb", tag.pack)
+    }
+
+    @Test
+    fun `product name is extracted from the first non-price line`() {
+        val tag = readShelfTag(
+            listOf(
+                TagLine("GV MULTI GRAIN WP", 20),
+                TagLine("14", 14),
+                TagLine("RETAIL PRICE", 22),
+                TagLine("$2.88", 88),
+            ),
+        )
+
+        assertEquals("GV MULTI GRAIN WP", tag?.productName)
+        assertEquals(2.88, tag?.price!!, 0.0001)
+    }
+
+    @Test
+    fun `product name is null when no non-price line exists`() {
+        val tag = readShelfTag(
+            listOf(
+                TagLine("RETAIL PRICE", 22),
+                TagLine("$7.52", 88),
+            ),
+        )
+
+        assertNull(tag?.productName)
+        assertEquals(7.52, tag?.price!!, 0.0001)
+    }
+
+    @Test
+    fun `snap chip and bin number are not treated as product name`() {
+        val tag = readShelfTag(
+            listOf(
+                TagLine("SNAP", 16),
+                TagLine("FAC 2 CAP 10 2053", 16),
+                TagLine("14", 14),
+                TagLine("RETAIL PRICE", 22),
+                TagLine("$2.88", 88),
+            ),
+        )
+
+        assertNull(tag?.productName)
+        assertEquals(2.88, tag?.price!!, 0.0001)
     }
 }
