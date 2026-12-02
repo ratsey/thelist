@@ -304,6 +304,31 @@ class ShelfTagTest {
     }
 
     @Test
+    fun `bare digits read from large price text still count as price`() {
+        // What ML Kit actually returned from the Walmart tag: "288" — three digits,
+        // no dollar sign, no decimal point. The large stylised digits are read as a bare number.
+        val tag = readShelfTag(
+            listOf(
+                TagLine("288", 102),
+            ),
+        )
+
+        assertEquals(2.88, tag?.price!!, 0.0001)
+    }
+
+    @Test
+    fun `bare four-digit price reads with decimal inserted before cents`() {
+        // A $12.34 tag read as "1234" — four digits, no decimal point.
+        val tag = readShelfTag(
+            listOf(
+                TagLine("1234", 80),
+            ),
+        )
+
+        assertEquals(12.34, tag?.price!!, 0.0001)
+    }
+
+    @Test
     fun `product name is null when no non-price line exists`() {
         val tag = readShelfTag(
             listOf(

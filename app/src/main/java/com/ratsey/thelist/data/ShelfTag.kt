@@ -39,6 +39,15 @@ data class TagLine(val text: String, val height: Int = 0)
  */
 private val MONEY = Regex("""([0-9]{1,4}[.,][0-9]{2})(?![0-9])""")
 
+/**
+ * A price read as bare digits with the decimal point dropped: Walmart digital tags print "$2.88"
+ * in very large stylised digits, and ML Kit reads them as "288" — three digits with no point and
+ * no mark. Only 3-4 digit numbers count (the last two are the cents), the first digit is not a
+ * zero (a facility code like "0302" never starts with a price digit), and the line carries no
+ * other words that would make it a capacity or code.
+ */
+private val BARE_PRICE = Regex("""^([1-9][0-9]{2,3})$""")
+
 /** A currency mark, or what recognition hands back in its place: `S` and `§` for `$`. */
 private val MONEY_MARK = Regex("""[${'$'}S§](?=\s?[0-9])""")
 
@@ -123,7 +132,14 @@ fun readShelfTag(lines: List<TagLine>): ShelfTag? {
             val value = "${match.groupValues[2]}.${match.groupValues[3]}".toDoubleOrNull()
             value?.let { Figure(line = i, price = it, height = tagLines[i].height, at = match.range.first) }
         }
-        (withPoint + raised).sortedBy { it.at }
+        // A bare number read from the Walmart tag's large stylised price digits: "288" is $2.88.
+        // Only a 3-4 digit number alone on its line counts — "FAC 2 CAP 10 2053" has words.
+        val bareDigits = BARE_PRICE.find(bare[i].trim())?.let { match ->
+            val digits = match.groupValues[1]
+            val value = "${digits.dropLast(2)}.${digits.takeLast(2)}".toDoubleOrNull()
+            value?.let { Figure(line = i, price = it, height = tagLines[i].height, at = match.range.first) }
+        }
+        (withPoint + raised + listOfNotNull(bareDigits)).sortedBy { it.at }
     }
     if (figures.isEmpty()) return null
 

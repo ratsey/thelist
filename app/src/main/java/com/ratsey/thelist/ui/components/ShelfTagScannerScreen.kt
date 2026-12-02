@@ -367,6 +367,10 @@ private fun TagCamera(
                         val lines = text.textBlocks.flatMap { block -> block.lines }
                             .map { line -> TagLine(line.text, line.boundingBox?.height() ?: 0) }
                         val tag = readShelfTag(lines)
+                        // Stream the OCR lines and parsed result to logcat so they can be read
+                        // live via adb while the phone is connected.
+                        android.util.Log.d("ShelfTagOCR", "lines=${lines.map { "${it.text}|${it.height}" }}")
+                        android.util.Log.d("ShelfTagOCR", "parsed=price:${tag?.price} rate:${tag?.rate?.let { "${it.per} ${it.label}" }} pack:${tag?.pack} name:${tag?.productName}")
                         // Always hand back whatever the parser found — product name, rate, pack —
                         // even without a price, so the pills show live feedback on what's being read.
                         if (tag != null) {
