@@ -86,6 +86,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -326,6 +327,9 @@ private fun TagCamera(
         // the retail price, so two frames must agree on the same price to the cent before the
         // result is offered. A frame that reads nothing is camera motion, not a disagreement.
         val agreed = ConcurrentHashMap<Double, ShelfTag>()
+        // When the retail price first stabilised (two frames agreed). From that moment the
+        // scanner gives the unit price up to 2 seconds to arrive before accepting without it.
+        val priceStabilisedAt = AtomicLong(0L)
 
         providerFuture.addListener({
             val bound = providerFuture.get()
@@ -389,9 +393,28 @@ private fun TagCamera(
                         val price = tag?.price ?: return@addOnSuccessListener
                         // Round to cents so $2.88 and $2.8801 from two frames count as the same.
                         val cents = Math.round(price * 100.0) / 100.0
-                        if (agreed.putIfAbsent(cents, tag) != null) {
-                            done.set(true)
-                            latestOnTag.value(tag)
+                        // Record when the price first stabilised (two frames agreed on it).
+                        if (agreed.putIfAbsent(cents, tag) != null && priceStabilisedAt.get() == 0L) {
+                            priceStabilisedAt.set(System.currentTimeMillis())
+                        }
+
+                        // Smart acceptance: once the retail price has stabilised, decide when to
+                        // offer the result. A tag that prints "UNIT PRICE" gets up to 2 seconds
+                        // for the smaller rate digits to be read — if they arrive, they land in
+                        // the prompt with the price. A tag without a unit price section accepts
+                        // immediately. The shopper can always tap "Use" to accept early or
+                        // "Close" to skip.
+                        if (priceStabilisedAt.get() > 0L) {
+                            val hasUnitPriceLabel = lines.any {
+                                it.text.uppercase().contains("UNIT")
+                            }
+                            val ratePending = hasUnitPriceLabel && tag?.rate == null
+                            val waited = System.currentTimeMillis() - priceStabilisedAt.get()
+
+                            if (!ratePending || waited > 2000L) {
+                                done.set(true)
+                                latestOnTag.value(tag ?: return@addOnSuccessListener)
+                            }
                         }
                     }
                     .addOnCompleteListener {
