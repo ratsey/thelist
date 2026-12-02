@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -123,6 +124,8 @@ fun ShelfTagScannerScreen(
         )
     }
     var reading by remember { mutableStateOf<ShelfTag?>(null) }
+    var debugMode by remember { mutableStateOf(false) }
+    var debugLines by remember { mutableStateOf<List<TagLine>>(emptyList()) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted = it }
@@ -136,6 +139,10 @@ fun ShelfTagScannerScreen(
             TagCamera(
                 onTag = onTag,
                 onRead = { reading = it },
+                onDebug = { lines ->
+                    debugLines = lines
+                },
+                debugMode = debugMode,
                 viewAspect = viewAspect,
             )
             TagFrame()
@@ -185,6 +192,24 @@ fun ShelfTagScannerScreen(
                 text = stringResource(R.string.tag_scan_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(
+                onClick = { debugMode = !debugMode },
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BugReport,
+                    contentDescription = stringResource(R.string.tag_scan_debug),
+                    tint = if (debugMode) Color.Yellow else Color.White,
+                )
+            }
+        }
+
+        if (debugMode) {
+            DebugPanel(
+                lines = debugLines,
+                tag = reading,
+                onClose = { debugMode = false },
             )
         }
 
@@ -245,6 +270,8 @@ fun ShelfTagScannerScreen(
 private fun TagCamera(
     onTag: (ShelfTag) -> Unit,
     onRead: (ShelfTag) -> Unit,
+    onDebug: (List<TagLine>) -> Unit,
+    debugMode: Boolean,
     viewAspect: Float,
 ) {
     val context = LocalContext.current
@@ -261,6 +288,8 @@ private fun TagCamera(
     // read so far, so no two reads ever agreed. Read them through, and key on the lifecycle alone.
     val latestOnTag = rememberUpdatedState(onTag)
     val latestOnRead = rememberUpdatedState(onRead)
+    val latestOnDebug = rememberUpdatedState(onDebug)
+    val latestDebugMode = rememberUpdatedState(debugMode)
     // A fold or a rotation can resize the preview without recreating the activity.
     val latestAspect = rememberUpdatedState(viewAspect)
 
@@ -324,6 +353,11 @@ private fun TagCamera(
                         // even without a price, so the pills show live feedback on what's being read.
                         if (tag != null) {
                             latestOnRead.value(tag)
+                        }
+                        // In debug mode, hand back the raw OCR lines so the shopper can see exactly
+                        // what ML Kit read from this frame.
+                        if (latestDebugMode.value) {
+                            latestOnDebug.value(lines)
                         }
                         val price = tag?.price ?: return@addOnSuccessListener
                         // Round to cents so $2.88 and $2.8801 from two frames count as the same.
@@ -455,4 +489,118 @@ private fun TagPill(label: String, value: String) {
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/**
+ * Debug panel overlay: shows raw OCR lines ML Kit returned alongside the parsed tag. Only visible
+ * when debug mode is on. The camera stays visible underneath — nothing is hidden behind a black
+ * overlay.
+ */
+@Composable
+private fun DebugPanel(
+    lines: List<TagLine>,
+    tag: ShelfTag?,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.action_close),
+                    tint = Color.White,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.tag_scan_debug_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.Top,
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(
+                text = stringResource(R.string.tag_scan_debug_ocr),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.8f),
+            )
+            Spacer(Modifier.height(4.dp))
+            lines.forEachIndexed { index, line ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Line $index: ${line.text}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.LightGray,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "(h=${line.height})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.5f),
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Divider(color = Color.White.copy(alpha = 0.2f), thickness = 0.5.dp)
+            }
+
+            // Parsed result
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.tag_scan_debug_parsed),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.8f),
+            )
+            Spacer(Modifier.height(4.dp))
+            tag?.let {
+                Text(
+                    text = stringResource(
+                        R.string.tag_scan_debug_result,
+                        formatMoney(it.price ?: 0.0, LocalCurrency.current),
+                        it.rate?.let { "${it.per} ${it.label}" } ?: "none",
+                        it.pack ?: "none",
+                        it.productName ?: "none",
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Green,
+                )
+            } ?: run {
+                Text(
+                    text = stringResource(R.string.tag_scan_debug_no_result),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Red,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Divider helper kept inline for the debug panel.
+ */
+@Composable
+private fun Divider(color: Color, thickness: Dp) {
+    androidx.compose.foundation.layout.Spacer(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(thickness)
+            .background(color),
+    )
 }
