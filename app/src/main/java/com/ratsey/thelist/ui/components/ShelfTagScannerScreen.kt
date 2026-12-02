@@ -320,14 +320,17 @@ private fun TagCamera(
                         val lines = text.textBlocks.flatMap { block -> block.lines }
                             .map { line -> TagLine(line.text, line.boundingBox?.height() ?: 0) }
                         val tag = readShelfTag(lines)
+                        // Always hand back whatever the parser found — product name, rate, pack —
+                        // even without a price, so the pills show live feedback on what's being read.
+                        if (tag != null) {
+                            latestOnRead.value(tag)
+                        }
                         val price = tag?.price ?: return@addOnSuccessListener
                         // Round to cents so $2.88 and $2.8801 from two frames count as the same.
                         val cents = Math.round(price * 100.0) / 100.0
                         if (agreed.putIfAbsent(cents, tag) != null) {
                             done.set(true)
                             latestOnTag.value(tag)
-                        } else {
-                            latestOnRead.value(tag)
                         }
                     }
                     .addOnCompleteListener {
