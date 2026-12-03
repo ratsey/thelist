@@ -121,6 +121,40 @@ class ItemRepository(private val db: AppDatabase) {
         return outcome
     }
 
+    /**
+     * A scan of a row that was typed by hand: the label knows the product's name and pack, which
+     * is exactly what the row was missing. Nothing else moves — the id, the shop, the aisle, the
+     * price and the version stay, because a scan says which product this is, not which one to buy
+     * or what it costs. The pack is a fact about the product, the amount is a decision about the
+     * shopping: it fills the amount only when the row has nothing there, so a "2" typed before the
+     * shop is still what to buy when the pack turns out to weigh 400 g.
+     */
+    suspend fun applyScan(item: Item, rawName: String, amount: String?) {
+        val parsed = ItemNames.parse(rawName)
+        if (parsed.name.isEmpty()) return
+        // The row's own version wins: "Milk / Full fat" scanned as "Milk" is still the full-fat
+        // milk on the list, and the label's slash is only used when the row has no version yet.
+        val variant = item.variant ?: parsed.variant
+        val amountText = item.amount?.takeIf { it.isNotBlank() }
+            ?: amount?.trim()?.takeIf { it.isNotEmpty() }
+        if (parsed.name == item.name && variant == item.variant && amountText == item.amount) return
+
+        val now = System.currentTimeMillis()
+        val updated = item.copy(
+            name = parsed.name,
+            variant = variant,
+            amount = amountText,
+            updatedAt = now,
+        )
+        db.withTransaction {
+            dao.setDetails(
+                item.id, parsed.name, item.storeId, item.location, variant, amountText,
+                item.price, item.priceUnit, now,
+            )
+            enqueue(updated)
+        }
+    }
+
     suspend fun complete(item: Item) {
         val now = System.currentTimeMillis()
         val updated = item.copy(completedAt = now, updatedAt = now)

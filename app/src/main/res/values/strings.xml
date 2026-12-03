@@ -46,6 +46,7 @@
     <string name="action_rename">Rename</string>
     <string name="action_name_and_type">Name and type</string>
     <string name="action_add_type">Add another type</string>
+    <string name="action_scan_code">Scan the barcode</string>
     <string name="action_make_variant">Make a version of…</string>
     <string name="variant_move_title">Version of what?</string>
     <string name="variant_move_body">%1$s becomes a version of a product you already keep, with its own prices. Pick the product.</string>
@@ -218,6 +219,7 @@
     <string name="msg_shop_finished">Shopping done — back on the shelf</string>
     <string name="msg_put_away">Put away</string>
     <string name="msg_renamed">Renamed</string>
+    <string name="msg_scan_updated">Updated from the barcode</string>
 
     <string name="section_today">Today</string>
     <string name="section_yesterday">Yesterday</string>
@@ -277,6 +279,11 @@
     <string name="scan_product_name">Product name</string>
     <string name="scan_amount">Size on the pack</string>
     <string name="scan_amount_hint">e.g. 400 g</string>
+    <string name="scan_update_title">Update this item</string>
+    <string name="scan_update_body">Found the product — check the name and pack, then save them to this item.</string>
+    <string name="scan_update_not_found_body">Nothing in the product database for %1$s. Type the name and pack, or scan again.</string>
+    <string name="scan_update_offline_body">Could not reach the product database. Type the name and pack, or scan again.</string>
+    <string name="scan_update_confirm">Update item</string>
     <string name="scan_add">Add to list</string>
     <string name="scan_again">Scan again</string>
     <string name="scan_detail">%1$s · %2$s</string>

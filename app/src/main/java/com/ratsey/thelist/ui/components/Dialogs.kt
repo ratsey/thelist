@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MergeType
 import androidx.compose.material.icons.rounded.Place
@@ -106,6 +107,7 @@ fun ItemActionsSheet(
     onDismiss: () -> Unit,
     onToggle: () -> Unit,
     onRename: () -> Unit,
+    onScan: () -> Unit,
     onAddType: () -> Unit,
     onMakeVariant: () -> Unit,
     onPlacement: () -> Unit,
@@ -147,6 +149,13 @@ fun ItemActionsSheet(
                 icon = Icons.Rounded.Edit,
                 label = stringResource(R.string.action_name_and_type),
                 onClick = onRename,
+            )
+            // The same question answered by the label in the aisle: a row typed from memory takes
+            // the name and pack the barcode knows, instead of being retyped or deleted and re-added.
+            SheetAction(
+                icon = Icons.Rounded.QrCodeScanner,
+                label = stringResource(R.string.action_scan_code),
+                onClick = onScan,
             )
             // Always offered, not just on a row that is already typed: a product gathers as many
             // versions as it has, and the first extra one must not need a rename to exist.
@@ -205,6 +214,7 @@ fun ShelfActionsSheet(
     onDismiss: () -> Unit,
     onAdd: () -> Unit,
     onRename: () -> Unit,
+    onScan: () -> Unit,
     onAddType: () -> Unit,
     onMakeVariant: () -> Unit,
     onPlacement: () -> Unit,
@@ -241,6 +251,13 @@ fun ShelfActionsSheet(
                 icon = Icons.Rounded.Edit,
                 label = stringResource(R.string.action_name_and_type),
                 onClick = onRename,
+            )
+            // A shelf row is as likely to be the hand-typed one: the scan fills it in before or
+            // after it is swiped back onto the list.
+            SheetAction(
+                icon = Icons.Rounded.QrCodeScanner,
+                label = stringResource(R.string.action_scan_code),
+                onClick = onScan,
             )
             // Always offered: the shelf is where a product collects versions, and the first of them
             // can start from a row with no type at all.

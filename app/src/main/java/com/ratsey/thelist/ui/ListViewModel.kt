@@ -65,8 +65,10 @@ data class PricePromptTarget(val item: Item, val token: Long)
 data class VariantPrompt(val item: Item, val choices: List<String>)
 
 /**
- * The scan-to-add flow. The camera is up, a read code is being looked up, or the prefill form
- * is open with what the database returned (or empty, because it returned nothing).
+ * The scan flow. The camera is up, a read code is being looked up, or the prefill form is open
+ * with what the database returned (or empty, because it returned nothing). The same three steps
+ * either add a row or fill one in, depending on whether the scan was opened from the add bar or
+ * from a row that was typed by hand.
  */
 sealed interface ScanUi {
     data object Camera : ScanUi
@@ -415,12 +417,27 @@ class ListViewModel(
     private val _scanUi = MutableStateFlow<ScanUi?>(null)
     val scanUi: StateFlow<ScanUi?> = _scanUi.asStateFlow()
 
+    /**
+     * The row a scan is filling in, or null when the scan is adding one. Held beside the camera
+     * rather than inside [ScanUi] because the confirm sheet is the same either way.
+     */
+    private val _scanTarget = MutableStateFlow<Item?>(null)
+    val scanTarget: StateFlow<Item?> = _scanTarget.asStateFlow()
+
     fun openScanner() {
+        _scanTarget.value = null
+        _scanUi.value = ScanUi.Camera
+    }
+
+    /** Scanning for a row already on the list: the same camera and the same form, to fill it in. */
+    fun openScannerFor(item: Item) {
+        _scanTarget.value = item
         _scanUi.value = ScanUi.Camera
     }
 
     fun dismissScan() {
         _scanUi.value = null
+        _scanTarget.value = null
     }
 
     /** The prefill form's "scan again" for a code the database did not know. */
@@ -448,8 +465,29 @@ class ListViewModel(
         }
     }
 
-    /** Confirming the prefill form: the row goes on the list with the pack size it carried. */
-    fun addScanned(name: String, amount: String?) {
+    /**
+     * Confirming the prefill form. Opened from the add bar, the row goes on the list with the pack
+     * size it carried; opened from a row, that row takes the name and pack instead of a second one
+     * appearing beside it.
+     */
+    fun confirmScanned(name: String, amount: String?) {
+        val target = _scanTarget.value
+        if (target == null) addScanned(name, amount) else applyScanned(target, name, amount)
+    }
+
+    private fun applyScanned(item: Item, name: String, amount: String?) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            repository.applyScan(item, trimmed, amount?.trim()?.takeIf { it.isNotEmpty() })
+            _messages.send(UiMessage(R.string.msg_scan_updated))
+            scheduleSync()
+            _scanUi.value = null
+            _scanTarget.value = null
+        }
+    }
+
+    private fun addScanned(name: String, amount: String?) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
@@ -466,6 +504,7 @@ class ListViewModel(
             }
             scheduleSync()
             _scanUi.value = null
+            _scanTarget.value = null
         }
     }
 

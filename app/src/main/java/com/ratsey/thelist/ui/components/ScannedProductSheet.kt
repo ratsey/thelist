@@ -36,6 +36,9 @@ import com.ratsey.thelist.R
  *
  * A code the database does not know opens the same form empty — the scan still saved the
  * trouble of deciding where the row goes, and a second tap of the scan icon is right there.
+ *
+ * [updating] is a row that already exists being filled in rather than a new one: the fields and
+ * the confirmation are identical, only the words change, so there is one form to learn.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,6 +48,7 @@ fun ScannedProductSheet(
     /** The one-line "what this was" — brands, or the reason nothing was pre-filled. */
     detail: String,
     notFound: Boolean,
+    updating: Boolean = false,
     onAdd: (name: String, amount: String?) -> Unit,
     onScanAgain: () -> Unit,
     onDismiss: () -> Unit,
@@ -71,7 +75,11 @@ fun ScannedProductSheet(
         ) {
             Text(
                 text = stringResource(
-                    if (notFound) R.string.scan_not_found_title else R.string.scan_found_title,
+                    when {
+                        updating -> R.string.scan_update_title
+                        notFound -> R.string.scan_not_found_title
+                        else -> R.string.scan_found_title
+                    },
                 ),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -116,7 +124,9 @@ fun ScannedProductSheet(
                         .height(54.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.scan_add),
+                        text = stringResource(
+                            if (updating) R.string.scan_update_confirm else R.string.scan_add,
+                        ),
                         style = MaterialTheme.typography.titleSmall,
                     )
                 }

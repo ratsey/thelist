@@ -180,4 +180,84 @@ class ItemRepositoryTest {
         assertEquals("Green Tea", db.itemDao().byId(standalone.id)!!.name)
         assertEquals(2, rows().size)
     }
+
+    @Test
+    fun `a scan fills in a row that was typed by hand`() = runBlocking {
+        repository.add("Milk")
+        repository.setDetails(
+            rows().single(),
+            storeId = "shop",
+            location = "A6",
+            variant = null,
+            amount = null,
+            price = 3.5,
+            priceUnit = "each",
+        )
+        val typed = rows().single()
+
+        repository.applyScan(typed, "Milk, Semi Skimmed 2L", "2 L")
+
+        // One row still, wearing what the label said: the scan is not a second milk.
+        val scanned = rows().single()
+        assertEquals("Milk, Semi Skimmed 2L", scanned.name)
+        // Nothing said how much to buy, so the pack is the only answer there is.
+        assertEquals("2 L", scanned.amount)
+        assertEquals(typed.id, scanned.id)
+        // The scan says which product this is, not where it lives or what it costs.
+        assertEquals("shop", scanned.storeId)
+        assertEquals("A6", scanned.location)
+        assertEquals(3.5, scanned.price!!, 0.0)
+        assertEquals("each", scanned.priceUnit)
+    }
+
+    @Test
+    fun `a scan does not overwrite an amount already on the row`() = runBlocking {
+        repository.add("Milk")
+        repository.setDetails(
+            rows().single(),
+            storeId = null,
+            location = null,
+            variant = null,
+            amount = "2",
+            price = null,
+            priceUnit = null,
+        )
+
+        repository.applyScan(rows().single(), "Cravendale Milk", "2 L")
+
+        val scanned = rows().single()
+        assertEquals("Cravendale Milk", scanned.name)
+        // "2" is what to buy; 2 L is what the pack happens to weigh.
+        assertEquals("2", scanned.amount)
+    }
+
+    @Test
+    fun `a scan of a label with no pack keeps the amount on the row`() = runBlocking {
+        repository.add("Milk")
+        repository.setDetails(
+            rows().single(),
+            storeId = null,
+            location = null,
+            variant = null,
+            amount = "2",
+            price = null,
+            priceUnit = null,
+        )
+
+        repository.applyScan(rows().single(), "Cravendale Milk", null)
+
+        assertEquals("2", rows().single().amount)
+    }
+
+    @Test
+    fun `a scan keeps the version the shopper chose`() = runBlocking {
+        repository.add("Milk / Skimmed", onList = false)
+
+        repository.applyScan(rows().single(), "Milk", "2 L")
+
+        val scanned = rows().single()
+        assertEquals("Milk", scanned.name)
+        assertEquals("Skimmed", scanned.variant)
+        assertEquals("2 L", scanned.amount)
+    }
 }

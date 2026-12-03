@@ -91,6 +91,8 @@ fun TheListRoot(viewModel: ListViewModel) {
     val currency by viewModel.currency.collectAsStateWithLifecycle()
     val measureSystem by viewModel.measureSystem.collectAsStateWithLifecycle()
     val scanUi by viewModel.scanUi.collectAsStateWithLifecycle()
+    // The row the running scan is filling in, if it was opened from one rather than the add bar.
+    val scanTarget by viewModel.scanTarget.collectAsStateWithLifecycle()
     val summaries = remember(priceSummaries) { priceSummaries.associateBy { it.key } }
     // What a row could join: every product the app already keeps, one line each.
     val productNames = remember(shelfItems, activeItems, basketItems) {
@@ -338,6 +340,10 @@ fun TheListRoot(viewModel: ListViewModel) {
                 actionSheetItem = null
                 renameTarget = item
             },
+            onScan = {
+                actionSheetItem = null
+                viewModel.openScannerFor(item)
+            },
             onAddType = {
                 actionSheetItem = null
                 addTypeTarget = item
@@ -376,6 +382,10 @@ fun TheListRoot(viewModel: ListViewModel) {
             onRename = {
                 shelfActionItem = null
                 renameTarget = item
+            },
+            onScan = {
+                shelfActionItem = null
+                viewModel.openScannerFor(item)
             },
             onAddType = {
                 shelfActionItem = null
@@ -448,17 +458,27 @@ fun TheListRoot(viewModel: ListViewModel) {
     }
 
     // What the scan read: a product to confirm, or the empty form for a code that led nowhere.
+    // Opened from a row it is the same form, saving into that row instead of adding one.
+    val updating = scanTarget != null
     when (val scanned = scanUi) {
         is ScanUi.Found -> {
             val product = scanned.product
             ScannedProductSheet(
                 initialName = product.name,
-                initialAmount = product.quantity.orEmpty(),
+                // A row that already says how much to buy keeps saying it: the pack is only the
+                // fallback for an amount the row does not have, so the form shows what will stick.
+                initialAmount = scanTarget?.amount?.takeIf { it.isNotBlank() }
+                    ?: product.quantity.orEmpty(),
                 detail = listOfNotNull(product.brands, product.category)
                     .joinToString(" · ")
-                    .ifEmpty { context.getString(R.string.scan_found_body) },
+                    .ifEmpty {
+                        context.getString(
+                            if (updating) R.string.scan_update_body else R.string.scan_found_body,
+                        )
+                    },
                 notFound = false,
-                onAdd = viewModel::addScanned,
+                updating = updating,
+                onAdd = viewModel::confirmScanned,
                 onScanAgain = viewModel::scanAgain,
                 onDismiss = viewModel::dismissScan,
             )
@@ -467,12 +487,23 @@ fun TheListRoot(viewModel: ListViewModel) {
         is ScanUi.NotFound -> ScannedProductSheet(
             initialName = "",
             initialAmount = "",
-            detail = context.getString(
-                if (scanned.offline) R.string.scan_offline_body else R.string.scan_not_found_body,
-                scanned.barcode,
-            ),
+            detail = if (scanned.offline) {
+                context.getString(
+                    if (updating) R.string.scan_update_offline_body else R.string.scan_offline_body,
+                )
+            } else {
+                context.getString(
+                    if (updating) {
+                        R.string.scan_update_not_found_body
+                    } else {
+                        R.string.scan_not_found_body
+                    },
+                    scanned.barcode,
+                )
+            },
             notFound = true,
-            onAdd = viewModel::addScanned,
+            updating = updating,
+            onAdd = viewModel::confirmScanned,
             onScanAgain = viewModel::scanAgain,
             onDismiss = viewModel::dismissScan,
         )
