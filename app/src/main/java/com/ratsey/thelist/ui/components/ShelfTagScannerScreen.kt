@@ -91,7 +91,6 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
@@ -132,6 +131,7 @@ fun ShelfTagScannerScreen(
     }
     var reading by remember { mutableStateOf<ShelfTag?>(null) }
     var priceText by remember { mutableStateOf("") }
+    var priceTouched by remember { mutableStateOf(false) }
     var debugMode by remember { mutableStateOf(false) }
     var debugLines by remember { mutableStateOf<List<TagLine>>(emptyList()) }
     var debugCapture by remember { mutableStateOf<String?>(null) }
@@ -149,9 +149,12 @@ fun ShelfTagScannerScreen(
                 onTag = onTag,
                 onRead = { tag ->
                     reading = tag
-                    // Fill the price field live as the scanner reads it.
-                    tag?.price?.let { price ->
-                        priceText = String.format(Locale.US, "%.2f", price)
+                    // Fill the price field live as the scanner reads it, but don't fight a manual
+                    // edit. Once the shopper touches the field, their value wins.
+                    if (!priceTouched) {
+                        tag?.price?.let { price ->
+                            priceText = String.format(Locale.US, "%.2f", price)
+                        }
                     }
                 },
                 onDebug = { lines ->
@@ -286,7 +289,10 @@ fun ShelfTagScannerScreen(
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = priceText,
-                onValueChange = { priceText = it },
+                onValueChange = {
+                    priceTouched = true
+                    priceText = it
+                },
                 label = { Text(stringResource(R.string.placement_price)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -368,13 +374,16 @@ private fun TagCamera(
         // Frame state is touched from the analyzer thread and from the listeners' main thread.
         val done = AtomicBoolean(false)
         val busy = AtomicBoolean(false)
-        // Prices read so far, rounded to cents. OCR can drop a digit or read the unit price beside
-        // the retail price, so two frames must agree on the same price to the cent before the
-        // result is offered. A frame that reads nothing is camera motion, not a disagreement.
-        val agreed = ConcurrentHashMap<Double, ShelfTag>()
-        // When the retail price first stabilised (two frames agreed). From that moment the
-        // scanner gives the unit price up to 2 seconds to arrive before accepting without it.
-        val priceStabilisedAt = AtomicLong(0L)
+        // Confidence counts per field value. A field locks once the same value has been seen in
+        // two frames, so a stray misread cannot replace a value the scanner is already sure of.
+        val priceCounts = ConcurrentHashMap<Long, Int>()
+        val rateCounts = ConcurrentHashMap<String, Int>()
+        val nameCounts = ConcurrentHashMap<String, Int>()
+        val packCounts = ConcurrentHashMap<String, Int>()
+        val lockedPrice = AtomicReference<Double?>(null)
+        val lockedRate = AtomicReference<com.ratsey.thelist.data.UnitPrice?>(null)
+        val lockedName = AtomicReference<String?>(null)
+        val lockedPack = AtomicReference<String?>(null)
         // The accumulated reading: fields that have been read stay on screen even when a later
         // frame doesn't catch them. A price read once doesn't vanish because the camera moved.
         val accumulated = AtomicReference<ShelfTag?>(null)
@@ -428,16 +437,32 @@ private fun TagCamera(
                         // live via adb while the phone is connected.
                         android.util.Log.d("ShelfTagOCR", "lines=${lines.map { "${it.text}|${it.height}" }}")
                         android.util.Log.d("ShelfTagOCR", "parsed=price:${tag?.price} rate:${tag?.rate?.let { "${it.per} ${it.label}" }} pack:${tag?.pack} name:${tag?.productName}")
-                        // Merge what this frame read with what earlier frames already caught:
-                        // a field that was read once stays on screen even when a later frame
-                        // doesn't see it, so the pills lock on instead of flickering.
+                        // Lock non-price fields once the same value has been seen twice. Price
+                        // is locked by its own cent-rounded count above. This prevents a stray
+                        // one-frame misread from replacing a value the scanner is already sure of.
+                        tag?.productName?.let { name ->
+                            val c = nameCounts.merge(name, 1) { a, b -> a + b } ?: 1
+                            if (c >= 2 && lockedName.get() == null) lockedName.set(name)
+                        }
+                        tag?.pack?.let { pack ->
+                            val c = packCounts.merge(pack, 1) { a, b -> a + b } ?: 1
+                            if (c >= 2 && lockedPack.get() == null) lockedPack.set(pack)
+                        }
+                        tag?.rate?.let { rate ->
+                            val key = "${rate.per}|${rate.label}"
+                            val c = rateCounts.merge(key, 1) { a, b -> a + b } ?: 1
+                            if (c >= 2 && lockedRate.get() == null) lockedRate.set(rate)
+                        }
+
+                        // Merge locked values with this frame's tentative values so the UI can
+                        // show live progress, but never overwrite a locked field.
                         if (tag != null) {
                             val previous = accumulated.get()
                             val merged = ShelfTag(
-                                productName = tag.productName ?: previous?.productName,
-                                price = tag.price ?: previous?.price,
-                                pack = tag.pack ?: previous?.pack,
-                                rate = tag.rate ?: previous?.rate,
+                                productName = lockedName.get() ?: tag.productName ?: previous?.productName,
+                                price = lockedPrice.get() ?: tag.price ?: previous?.price,
+                                pack = lockedPack.get() ?: tag.pack ?: previous?.pack,
+                                rate = lockedRate.get() ?: tag.rate ?: previous?.rate,
                             )
                             accumulated.set(merged)
                             latestOnRead.value(merged)
@@ -449,13 +474,11 @@ private fun TagCamera(
                         }
                         val price = tag?.price ?: return@addOnSuccessListener
                         // Round to cents so $2.88 and $2.8801 from two frames count as the same.
-                        val cents = Math.round(price * 100.0) / 100.0
-                        // Track when the price first stabilised (two frames agreed on it) so
-                        // the UI can show a confirmed pill, but never auto-close the scanner.
-                        // The shopper sees the pills update live and taps "Use" when ready —
-                        // the scanner closing automatically cut short the moment they were
-                        // reading the values.
-                        agreed.putIfAbsent(cents, tag)
+                        val cents = Math.round(price * 100.0)
+                        val priceCount = priceCounts.merge(cents, 1) { a, b -> a + b } ?: 1
+                        if (priceCount >= 2 && lockedPrice.get() == null) {
+                            lockedPrice.set(cents / 100.0)
+                        }
                     }
                     .addOnCompleteListener {
                         enhanced?.let { if (it !== framed) it.recycle() }

@@ -1376,7 +1376,7 @@ fun PricePromptDialog(
     /** What the camera read off the shelf label, if it has read one for this ask. */
     scanned: ShelfTag?,
     onScanTag: () -> Unit,
-    onSave: (price: Double, location: String, pack: String?, storeId: String?) -> Unit,
+    onSave: (price: Double?, location: String, pack: String?, storeId: String?) -> Unit,
     onSkip: () -> Unit,
 ) {
     // Seeded from the row, or from the tag just read, rather than left blank: the question is "is
@@ -1392,10 +1392,19 @@ fun PricePromptDialog(
     var storeId by remember(promptToken) { mutableStateOf(currentStoreId ?: item.storeId) }
     val storeName = stores.firstOrNull { it.id == storeId }?.name
     val value = parsePriceField(price)
+    val priceInvalid = price.isNotBlank() && value == null
     // An aisle only means something inside a shop; without one it is a number that never shows.
     val askAisle = storeName != null
-    val submit: () -> Unit = {
-        value?.let { onSave(it, location, scanned?.pack, storeId) }
+    val aisleValue = location.trim().takeIf { it.isNotEmpty() }
+    val hasAisle = askAisle && aisleValue != null
+    val hasStoreChange = storeId != item.storeId
+    val canSave = !priceInvalid && (value != null || hasAisle || hasStoreChange)
+    val submit: () -> Unit = submit@{
+        if (!canSave) return@submit
+        // A blank price field means "leave it as it was", not "clear it". That lets the aisle be
+        // saved on its own without forcing a price.
+        val priceToSave = if (price.isBlank()) item.price else value
+        onSave(priceToSave, location, scanned?.pack, storeId)
     }
     // What the label said besides the figure, so its own arithmetic can be seen beside ours.
     val tagRate = scanned?.rate
@@ -1506,7 +1515,7 @@ fun PricePromptDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = submit, enabled = value != null) {
+            TextButton(onClick = submit, enabled = canSave) {
                 Text(stringResource(R.string.action_save))
             }
         },
