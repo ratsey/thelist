@@ -87,11 +87,12 @@ import com.ratsey.thelist.data.readShelfTag
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.ArrayDeque
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.jvm.Synchronized
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -336,6 +337,48 @@ fun ShelfTagScannerScreen(
     }
 }
 
+/** 
+ * Locks a scanned value after it has been observed [minCount] times within [windowMs], with the
+ * observations spanning at least [minSpanMs]. Temporal consensus filters one-frame OCR glitches
+ * and short misread bursts while still confirming stable readings quickly on a live camera feed.
+ */
+private class FieldLock<T>(
+    private val minCount: Int,
+    private val windowMs: Long,
+    private val minSpanMs: Long = 0L,
+) {
+    private val hits = LinkedHashMap<T, ArrayDeque<Long>>()
+    private var locked: T? = null
+
+    @Synchronized
+    fun observe(value: T, now: Long): T? {
+        val current = locked
+        if (current != null) return current
+        val q = hits.getOrPut(value) { ArrayDeque() }
+        q.addLast(now)
+        while (q.isNotEmpty() && now - q.first() > windowMs) q.removeFirst()
+        // Drop stale empty buckets to keep memory bounded.
+        val it = hits.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            val eq = entry.value
+            while (eq.isNotEmpty() && now - eq.first() > windowMs) eq.removeFirst()
+            if (eq.isEmpty()) it.remove()
+        }
+        val span = if (q.isEmpty()) 0L else (q.last() - q.first())
+        return if (q.size >= minCount && span >= minSpanMs) {
+            locked = value
+            hits.clear()
+            value
+        } else {
+            null
+        }
+    }
+
+    @Synchronized
+    fun value(): T? = locked
+}
+
 @Composable
 private fun TagCamera(
     onTag: (ShelfTag) -> Unit,
@@ -374,16 +417,14 @@ private fun TagCamera(
         // Frame state is touched from the analyzer thread and from the listeners' main thread.
         val done = AtomicBoolean(false)
         val busy = AtomicBoolean(false)
-        // Confidence counts per field value. A field locks once the same value has been seen in
-        // two frames, so a stray misread cannot replace a value the scanner is already sure of.
-        val priceCounts = ConcurrentHashMap<Long, Int>()
-        val rateCounts = ConcurrentHashMap<String, Int>()
-        val nameCounts = ConcurrentHashMap<String, Int>()
-        val packCounts = ConcurrentHashMap<String, Int>()
-        val lockedPrice = AtomicReference<Double?>(null)
-        val lockedRate = AtomicReference<com.ratsey.thelist.data.UnitPrice?>(null)
-        val lockedName = AtomicReference<String?>(null)
-        val lockedPack = AtomicReference<String?>(null)
+        // Temporal consensus: a field locks only when the same value is seen enough times within
+        // a short window and those observations span a little time. This filters one-frame
+        // glitches and short misread streaks, while still locking quickly when the camera is
+        // steady. A consistently wrong OCR read can still lock, so the price field remains editable.
+        val priceLock = FieldLock<Long>(minCount = 3, windowMs = 2500L, minSpanMs = 700L)
+        val rateLock = FieldLock<String>(minCount = 3, windowMs = 2500L, minSpanMs = 700L)
+        val nameLock = FieldLock<String>(minCount = 2, windowMs = 2500L, minSpanMs = 250L)
+        val packLock = FieldLock<String>(minCount = 2, windowMs = 2500L, minSpanMs = 250L)
         // The accumulated reading: fields that have been read stay on screen even when a later
         // frame doesn't catch them. A price read once doesn't vanish because the camera moved.
         val accumulated = AtomicReference<ShelfTag?>(null)
@@ -437,32 +478,36 @@ private fun TagCamera(
                         // live via adb while the phone is connected.
                         android.util.Log.d("ShelfTagOCR", "lines=${lines.map { "${it.text}|${it.height}" }}")
                         android.util.Log.d("ShelfTagOCR", "parsed=price:${tag?.price} rate:${tag?.rate?.let { "${it.per} ${it.label}" }} pack:${tag?.pack} name:${tag?.productName}")
-                        // Lock non-price fields once the same value has been seen twice. Price
-                        // is locked by its own cent-rounded count above. This prevents a stray
-                        // one-frame misread from replacing a value the scanner is already sure of.
-                        tag?.productName?.let { name ->
-                            val c = nameCounts.merge(name, 1) { a, b -> a + b } ?: 1
-                            if (c >= 2 && lockedName.get() == null) lockedName.set(name)
+                        // Lock fields by temporal consensus: the same value must be seen enough
+                        // times within a short window. Price/rate need stronger evidence than
+                        // name/pack because a wrong money value is worse than a rough label.
+                        val now = System.currentTimeMillis()
+                        val stablePrice = tag?.price?.let { price ->
+                            val cents = Math.round(price * 100.0)
+                            val locked = priceLock.observe(cents, now)
+                            if (locked != null) locked / 100.0 else null
                         }
-                        tag?.pack?.let { pack ->
-                            val c = packCounts.merge(pack, 1) { a, b -> a + b } ?: 1
-                            if (c >= 2 && lockedPack.get() == null) lockedPack.set(pack)
-                        }
-                        tag?.rate?.let { rate ->
+                        val stableRate = tag?.rate?.let { rate ->
                             val key = "${rate.per}|${rate.label}"
-                            val c = rateCounts.merge(key, 1) { a, b -> a + b } ?: 1
-                            if (c >= 2 && lockedRate.get() == null) lockedRate.set(rate)
+                            if (rateLock.observe(key, now) != null) rate else null
+                        }
+                        val stableName = tag?.productName?.let { name ->
+                            if (nameLock.observe(name, now) != null) name else null
+                        }
+                        val stablePack = tag?.pack?.let { pack ->
+                            if (packLock.observe(pack, now) != null) pack else null
                         }
 
-                        // Merge locked values with this frame's tentative values so the UI can
-                        // show live progress, but never overwrite a locked field.
+                        // Merge locked/stable values with this frame's tentative values so the UI
+                        // can show live progress, but never overwrite a value that already reached
+                        // consensus. Manual price edits are protected in onRead.
                         if (tag != null) {
                             val previous = accumulated.get()
                             val merged = ShelfTag(
-                                productName = lockedName.get() ?: tag.productName ?: previous?.productName,
-                                price = lockedPrice.get() ?: tag.price ?: previous?.price,
-                                pack = lockedPack.get() ?: tag.pack ?: previous?.pack,
-                                rate = lockedRate.get() ?: tag.rate ?: previous?.rate,
+                                productName = stableName ?: tag.productName ?: previous?.productName,
+                                price = stablePrice ?: tag.price ?: previous?.price,
+                                pack = stablePack ?: tag.pack ?: previous?.pack,
+                                rate = stableRate ?: tag.rate ?: previous?.rate,
                             )
                             accumulated.set(merged)
                             latestOnRead.value(merged)
@@ -471,13 +516,6 @@ private fun TagCamera(
                         // what ML Kit read from this frame.
                         if (latestDebugMode.value) {
                             latestOnDebug.value(lines)
-                        }
-                        val price = tag?.price ?: return@addOnSuccessListener
-                        // Round to cents so $2.88 and $2.8801 from two frames count as the same.
-                        val cents = Math.round(price * 100.0)
-                        val priceCount = priceCounts.merge(cents, 1) { a, b -> a + b } ?: 1
-                        if (priceCount >= 2 && lockedPrice.get() == null) {
-                            lockedPrice.set(cents / 100.0)
                         }
                     }
                     .addOnCompleteListener {
