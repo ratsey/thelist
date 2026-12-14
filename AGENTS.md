@@ -40,6 +40,8 @@ keyboard-related can be verified. Say so instead of claiming a screen "works".
 - `app/src/main/java/com/ratsey/thelist/sync/` — sync client/engine for the relay in `server/`.
 - `app/src/main/java/com/ratsey/thelist/update/` — update checker and APK download.
 - `server/` — the tiny Node sync relay; `deploy/kamatera/` — its VPS deployment.
+- `parity/` + `ios/TheListKit/` — the money-and-labels behaviour contract and its Swift port;
+  both assert `parity/domain-cases.json` (see `docs/ios-parity.md`).
 - `scripts/bump-version.sh`, `scripts/generate-keystore.sh`.
 
 ## Invariants worth not breaking
@@ -89,7 +91,9 @@ keyboard-related can be verified. Say so instead of claiming a screen "works".
   anything with a token. `artifacts/` and `build/` are gitignored.
 - `main` triggers `.github/workflows/android.yml`: debug build + tests, sync server tests, then a
   signed release published to GitHub Releases — which installed apps then auto-install. Treat a push
-  to `main` as a release, not a save.
+  to `main` as a release, not a save. Changes under `ios/` or `parity/` also run
+  `.github/workflows/ios.yml`, which builds the Swift port and asserts the same contract; it needs
+  no Apple account and never publishes.
 - Releases need four repository secrets: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`,
   `KEY_PASSWORD`. Without them the release job fails by design (in-app updates only work when every
   release is signed with the same key).

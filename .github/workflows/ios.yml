@@ -1,0 +1,47 @@
+name: iOS
+
+# The Swift domain port is held to the same behavioural contract as Android
+# (parity/domain-cases.json). No Apple account, certificate or device is needed: this job only
+# builds the package and runs its XCTest target on a macOS runner.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'parity/**'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'parity/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    name: Domain contract (Swift)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Toolchain
+        run: swift --version
+
+      - name: Build TheListKit
+        working-directory: ios/TheListKit
+        run: swift build
+
+      - name: Run the contract
+        working-directory: ios/TheListKit
+        run: swift test

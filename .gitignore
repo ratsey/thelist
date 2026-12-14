@@ -20,3 +20,8 @@ server/node_modules/
 artifacts/
 deploy/kamatera/deploy.env
 deploy/kamatera/.env
+
+# Swift build products, and the Xcode project XcodeGen generates (never committed)
+.build/
+ios/TheList/*.xcodeproj
+ios/**/*.ipa

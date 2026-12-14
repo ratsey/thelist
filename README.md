@@ -289,6 +289,9 @@ app/src/main/java/com/ratsey/thelist/
     ├── components/          header, tabs, swipe row, shelf screen, add bar, banner, sync dialog
     └── theme/               palette + type scale
 server/                      zero-dependency Node sync relay + protocol tests
+parity/                     the behaviour contract Android asserts and the iOS port must too
+ios/TheListKit/             the Swift domain port, held to the same contract by CI
+docs/ios-parity.md          the iOS plan, milestones and what differs per platform
 ```
 
 ## Data and migration
