@@ -1,0 +1,395 @@
+// List operations behind the MCP tools, in the app's own vocabulary:
+// to buy -> basket ("got it") -> shelf (put away / finish shop), with a
+// shop and an aisle on each row saying where it lives. Every mutation is a
+// full-entity op pushed through the relay, so the phones converge on it
+// within one sync cycle; conflicts stay last-write-wins on updatedAt.
+//
+// State moves mirror ItemRepository: complete() sets completedAt, putAway()
+// clears onList and leaves completedAt alone, clearBasket() (finish shop)
+// does the same for the whole basket, bringBack() revives a shelf row.
+
+import { randomUUID } from 'node:crypto';
+import {
+  DEFAULT_LIST_ID, effectiveVariant, inferLocation, isActive, isBasket, isShelf,
+  itemPayload, liveItems, liveStores, nameKey, parseNameVariant, productKey,
+  productKeyOfRaw, storePayload, walkOrder,
+} from './client.js';
+
+function itemLabel(item) {
+  const variant = effectiveVariant(item);
+  return `${item.amount ? `${item.amount} ` : ''}${item.name}${variant ? ` (${variant})` : ''}`;
+}
+
+function resolveWhere(item, storesById) {
+  const store = item.storeId ? storesById.get(item.storeId) : null;
+  if (store && item.location) {
+    return { speech: `${store.name}, ${item.location}`, data: { store: store.name, aisle: item.location, source: 'saved' } };
+  }
+  if (store) {
+    return { speech: `${store.name} (no aisle saved yet)`, data: { store: store.name, aisle: null, source: 'saved' } };
+  }
+  if (item.location) {
+    return { speech: item.location, data: { store: null, aisle: item.location, source: 'saved' } };
+  }
+  const hint = inferLocation(item.name);
+  if (hint) {
+    return { speech: `${hint} (typical Walmart layout — nothing saved on this row yet)`, data: { store: null, aisle: null, hint, source: 'typical' } };
+  }
+  return { speech: null, data: { store: null, aisle: null, source: null } };
+}
+
+function nextSpeech(item, storesById) {
+  const where = resolveWhere(item, storesById);
+  const find = where.speech
+    ? ` Find it: ${where.speech}.`
+    : " I don't know where that is yet — tell me where you find it (\"aisle 14\", \"dairy at the back\") and I'll save it on the row.";
+  return `Next: ${itemLabel(item)}.${find} Say 'got it' when it's in the cart.`;
+}
+
+function findItem(items, query) {
+  if (!query) return { item: null, ambiguous: [] };
+  const wanted = productKeyOfRaw(query);
+  const exact = items.filter((i) => productKey(i.name, i.variant) === wanted);
+  if (exact.length === 1) return { item: exact[0], ambiguous: [] };
+  if (exact.length > 1) {
+    return { item: null, ambiguous: [...exact].sort((a, b) => b.updatedAt - a.updatedAt) };
+  }
+  const q = nameKey(query);
+  const scored = items.map((item) => {
+    const name = nameKey(item.name);
+    const variant = nameKey(effectiveVariant(item) ?? '');
+    const whole = `${name} ${variant}`.trim();
+    let score = -1;
+    if (whole === q) score = 100;
+    else if (name === q) score = 90;
+    else if (name.startsWith(q)) score = 70;
+    else if (whole.includes(q) || q.includes(whole)) score = 60;
+    else {
+      const qt = new Set(q.split(' '));
+      const overlap = whole.split(' ').filter((t) => t && qt.has(t)).length;
+      if (overlap > 0) score = overlap * 10;
+    }
+    return { item, score };
+  }).filter((s) => s.score >= 0).sort((a, b) => b.score - a.score);
+  if (!scored.length) return { item: null, ambiguous: [] };
+  if (scored.length > 1 && scored[0].score === scored[1].score) {
+    return { item: null, ambiguous: scored.filter((s) => s.score === scored[0].score).map((s) => s.item) };
+  }
+  return { item: scored[0].item, ambiguous: [] };
+}
+
+function requireItem(items, query, stateLabel) {
+  const { item, ambiguous } = findItem(items, query);
+  if (ambiguous.length) {
+    throw new Error(`"${query}" matches more than one row: ${ambiguous.map((i) => itemLabel(i)).join(', ')}. Say which one (with its type if it has one).`);
+  }
+  if (!item) throw new Error(`No ${stateLabel}row matching "${query}" is on the list.`);
+  return item;
+}
+
+export class ShoppingListService {
+  constructor(client) {
+    this.client = client;
+  }
+
+  async snapshot() {
+    const state = await this.client.refresh();
+    const stores = liveStores(state);
+    return {
+      items: liveItems(state),
+      stores,
+      storesById: new Map(stores.map((s) => [s.id, s])),
+    };
+  }
+
+  activeInWalkOrder(items, storeName) {
+    const active = items.filter(isActive).sort((a, b) => a.createdAt - b.createdAt);
+    const scoped = storeName
+      ? active.filter((i) => {
+          const store = i.storeId ? this._storesById?.get(i.storeId) : null;
+          return store && nameKey(store.name) === nameKey(storeName);
+        })
+      : active;
+    return walkOrder(scoped);
+  }
+
+  // snapshot() stashes the store map where activeInWalkOrder can scope by name.
+  async scopedSnapshot(storeName) {
+    const snap = await this.snapshot();
+    this._storesById = snap.storesById;
+    snap.active = this.activeInWalkOrder(snap.items, storeName);
+    return snap;
+  }
+
+  async commit({ items = [], stores = [] }) {
+    const ops = [];
+    for (const store of stores) {
+      ops.push({ id: randomUUID(), entity: 'store', entityId: store.id, payload: JSON.stringify(storePayload(store)), updatedAt: store.updatedAt });
+    }
+    for (const item of items) {
+      ops.push({ id: randomUUID(), entity: 'item', entityId: item.id, payload: JSON.stringify(itemPayload(item)), updatedAt: item.updatedAt });
+    }
+    if (ops.length) await this.client.push(ops);
+  }
+
+  /** Existing shop by name (case/space-insensitive, like StoreDao.findByName), or a new one to push. */
+  resolveStore(stores, name, now) {
+    const trimmed = String(name).trim();
+    if (!trimmed) return { store: null, created: null };
+    const existing = stores.find((s) => nameKey(s.name) === nameKey(trimmed));
+    if (existing) return { store: existing, created: null };
+    const created = { id: randomUUID(), listId: DEFAULT_LIST_ID, name: trimmed, createdAt: now, updatedAt: now, deletedAt: null };
+    return { store: created, created };
+  }
+
+  withDetails(item, { amount, aisle, storeRow }, now) {
+    const updated = { ...item, updatedAt: now };
+    if (amount !== undefined) updated.amount = amount?.trim() ? String(amount).trim() : null;
+    if (aisle !== undefined) updated.location = aisle?.trim() ? String(aisle).trim() : null;
+    if (storeRow !== undefined) updated.storeId = storeRow ? storeRow.id : null;
+    return updated;
+  }
+
+  summarize(items) {
+    const toBuy = items.filter(isActive).length;
+    const basket = items.filter(isBasket).length;
+    const shelf = items.filter(isShelf).length;
+    return `${toBuy} to buy, ${basket} in the basket, ${shelf} on the shelf.`;
+  }
+
+  async getList({ includeDone = false } = {}) {
+    const snap = await this.scopedSnapshot(undefined);
+    const toBuy = snap.active;
+    const lines = toBuy.length
+      ? toBuy.map((item, idx) => {
+          const where = resolveWhere(item, snap.storesById).speech;
+          return `${idx + 1}. ${itemLabel(item)}${where ? ` — ${where}` : ''}`;
+        })
+      : ['Nothing left to buy.'];
+    let text = `To buy (${this.summarize(snap.items)})\n${lines.join('\n')}`;
+    if (includeDone) {
+      const basket = snap.items.filter(isBasket).sort((a, b) => b.completedAt - a.completedAt);
+      if (basket.length) text += `\n\nBasket:\n${basket.map((i) => `- ${itemLabel(i)}`).join('\n')}`;
+      const shelf = snap.items.filter(isShelf);
+      if (shelf.length) text += `\n\nShelf (say a name to put it back on the list):\n${shelf.map((i) => `- ${itemLabel(i)}`).join('\n')}`;
+    }
+    if (snap.stores.length) text += `\n\nShops: ${snap.stores.map((s) => s.name).join(', ')}`;
+    return {
+      text,
+      data: {
+        to_buy: toBuy.map((i) => ({ name: i.name, variant: effectiveVariant(i), amount: i.amount, ...resolveWhere(i, snap.storesById).data })),
+        basket: snap.items.filter(isBasket).map((i) => i.name),
+        shelf: snap.items.filter(isShelf).map((i) => i.name),
+        stores: snap.stores.map((s) => s.name),
+      },
+    };
+  }
+
+  async getNext({ store } = {}) {
+    const snap = await this.scopedSnapshot(store);
+    const [next] = snap.active;
+    if (!next) {
+      const scope = store ? ` for ${store}` : '';
+      return { text: `That's everything${scope}. ${this.summarize(snap.items)}`, data: { next: null } };
+    }
+    return {
+      text: nextSpeech(next, snap.storesById),
+      data: { next: { name: next.name, variant: effectiveVariant(next), amount: next.amount, ...resolveWhere(next, snap.storesById).data } },
+    };
+  }
+
+  async markInCart({ name, store, price, priceUnit } = {}) {
+    const snap = await this.scopedSnapshot(store);
+    const active = snap.active;
+    const item = name
+      ? requireItem(active, name, 'to-buy ')
+      : active[0];
+    if (!item) return { text: `Nothing left to pick up. ${this.summarize(snap.items)}`, data: { picked: null, next: null } };
+    const now = Date.now();
+    const updated = { ...item, completedAt: now, updatedAt: now };
+    if (price !== undefined && price !== null) {
+      updated.price = Number(price);
+      if (priceUnit !== undefined) updated.priceUnit = priceUnit ? String(priceUnit) : null;
+    }
+    await this.commit({ items: [updated] });
+    item.completedAt = now; // keep the snapshot honest for the summary below
+    const remaining = active.filter((i) => i.id !== item.id);
+    const [next] = remaining;
+    const text = next
+      ? `Got it — ${itemLabel(updated)} is in the basket. ${nextSpeech(next, snap.storesById)} ${this.summarize(snap.items)}`
+      : `Got it — ${itemLabel(updated)} is in the basket. That's everything. ${this.summarize(snap.items)}`;
+    return { text, data: { picked: itemLabel(updated), price: updated.price ?? null, next: next ? next.name : null } };
+  }
+
+  async skipItem({ name, store } = {}) {
+    const snap = await this.scopedSnapshot(store);
+    const item = name ? requireItem(snap.active, name, 'to-buy ') : snap.active[0];
+    if (!item) return { text: `Nothing left to skip. ${this.summarize(snap.items)}`, data: { skipped: null, next: null } };
+    const now = Date.now();
+    const updated = { ...item, onList: false, updatedAt: now };
+    await this.commit({ items: [updated] });
+    // putAway leaves completedAt alone; an active row has none, so this is just the shelf move.
+    const [next] = snap.active.filter((i) => i.id !== item.id);
+    const text = next
+      ? `Put ${itemLabel(item)} away on the shelf. ${nextSpeech(next, snap.storesById)}`
+      : `Put ${itemLabel(item)} away on the shelf. That's everything to buy. ${this.summarize(snap.items)}`;
+    return { text, data: { skipped: itemLabel(item), next: next ? next.name : null } };
+  }
+
+  async putBack({ name } = {}) {
+    const snap = await this.scopedSnapshot(undefined);
+    const parked = snap.items.filter((i) => isBasket(i) || isShelf(i));
+    let item;
+    if (name) {
+      item = requireItem(parked, name, 'basket or shelf ');
+    } else {
+      item = [...parked].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      if (!item) throw new Error('Nothing is in the basket or on the shelf to put back.');
+    }
+    const wasShelf = isShelf(item);
+    const now = Date.now();
+    const updated = { ...item, onList: true, completedAt: null, updatedAt: now };
+    await this.commit({ items: [updated] });
+    return {
+      text: `${itemLabel(item)} is back on the list${wasShelf ? ' (from the shelf)' : ''}. ${nextSpeech(updated, snap.storesById)}`,
+      data: { restored: itemLabel(item) },
+    };
+  }
+
+  async addItem({ name, variant, amount, store, aisle, price, priceUnit } = {}) {
+    if (!name || !String(name).trim()) throw new Error('add_item needs a name.');
+    const snap = await this.scopedSnapshot(undefined);
+    const now = Date.now();
+    const parsed = parseNameVariant(name);
+    const finalVariant = variant !== undefined ? (variant?.trim() ? String(variant).trim() : null) : parsed.variant;
+
+    // Same identity rule as ItemRepository.add: name + type together, most
+    // recently edited live row answers for the product.
+    const wanted = productKey(parsed.name, finalVariant);
+    const existing = snap.items
+      .filter((i) => productKey(i.name, i.variant) === wanted)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+
+    const wantsDetails = amount !== undefined || aisle !== undefined || store !== undefined || price !== undefined;
+    let storeRow;
+    let createdStore = null;
+    if (store) {
+      ({ store: storeRow, created: createdStore } = this.resolveStore(snap.stores, store, now));
+    }
+
+    if (existing && isActive(existing)) {
+      if (!wantsDetails) {
+        return { text: `${itemLabel(existing)} is already on the list.`, data: { outcome: 'already_listed', item: itemLabel(existing) } };
+      }
+      const updated = this.withDetails(existing, { amount, aisle, storeRow }, now);
+      if (price !== undefined && price !== null) {
+        updated.price = Number(price);
+        if (priceUnit !== undefined) updated.priceUnit = priceUnit ? String(priceUnit) : null;
+      }
+      await this.commit({ items: [updated], stores: createdStore ? [createdStore] : [] });
+      return { text: `Already on the list: ${itemLabel(updated)} — details updated.`, data: { outcome: 'already_listed', item: itemLabel(updated) } };
+    }
+
+    if (existing) {
+      const revived = this.withDetails(
+        { ...existing, onList: true, completedAt: null },
+        { amount, aisle, storeRow },
+        now,
+      );
+      if (price !== undefined && price !== null) revived.price = Number(price);
+      await this.commit({ items: [revived], stores: createdStore ? [createdStore] : [] });
+      const where = resolveWhere(revived, snap.storesById).speech;
+      return {
+        text: `${itemLabel(revived)} is back on the list.${where ? ` ${where}.` : ''}`,
+        data: { outcome: 'readded', item: itemLabel(revived) },
+      };
+    }
+
+    const item = {
+      id: randomUUID(),
+      listId: DEFAULT_LIST_ID,
+      name: parsed.name,
+      variant: finalVariant,
+      amount: amount?.trim() ? String(amount).trim() : null,
+      storeId: storeRow ? storeRow.id : null,
+      location: aisle?.trim() ? String(aisle).trim() : null,
+      price: price !== undefined && price !== null ? Number(price) : null,
+      priceUnit: priceUnit ? String(priceUnit) : null,
+      onList: true,
+      completedAt: null,
+      deletedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.commit({ items: [item], stores: createdStore ? [createdStore] : [] });
+    snap.storesById.set(item.storeId, storeRow);
+    const where = resolveWhere(item, snap.storesById);
+    const pos = walkOrder([...snap.items.filter(isActive), item]).findIndex((i) => i.id === item.id) + 1;
+    return {
+      text: `Added ${itemLabel(item)} to the list.${where.speech ? ` ${where.speech}.` : ''} It's ${pos} of ${snap.items.filter(isActive).length + 1} to buy.`,
+      data: { outcome: 'added', item: itemLabel(item) },
+    };
+  }
+
+  async removeItem({ name } = {}) {
+    const snap = await this.scopedSnapshot(undefined);
+    const item = requireItem(snap.items, name, '');
+    const now = Date.now();
+    await this.commit({ items: [{ ...item, deletedAt: now, updatedAt: now }] });
+    return { text: `Removed ${itemLabel(item)} from the list for good. ${this.summarize(snap.items)}`, data: { removed: itemLabel(item) } };
+  }
+
+  async findLocation({ name } = {}) {
+    const snap = await this.scopedSnapshot(undefined);
+    const item = requireItem(snap.items, name, '');
+    const where = resolveWhere(item, snap.storesById);
+    const state = isActive(item) ? 'still to buy' : isBasket(item) ? 'in the basket' : 'on the shelf';
+    if (!where.speech) {
+      return {
+        text: `I don't have a shop or aisle saved for ${itemLabel(item)}, and it's not a typical Walmart item I recognise. Tell me where you find it (for example "coffee, Walmart, aisle A6") and I'll save it on the row. It's ${state}.`,
+        data: { item: itemLabel(item), where: where.data, status: state },
+      };
+    }
+    return {
+      text: `${itemLabel(item)}: ${where.speech}. It's ${state}.`,
+      data: { item: itemLabel(item), where: where.data, status: state },
+    };
+  }
+
+  async setLocation({ name, store, aisle } = {}) {
+    if (store === undefined && aisle === undefined) throw new Error('set_item_location needs a store and/or an aisle.');
+    const snap = await this.scopedSnapshot(undefined);
+    const item = requireItem(snap.items, name, '');
+    const now = Date.now();
+    let storeRow = undefined;
+    let createdStore = null;
+    if (store !== undefined) {
+      if (store === null || !String(store).trim()) storeRow = null;
+      else ({ store: storeRow, created: createdStore } = this.resolveStore(snap.stores, store, now));
+    }
+    const updated = this.withDetails(item, { aisle, storeRow }, now);
+    await this.commit({ items: [updated], stores: createdStore ? [createdStore] : [] });
+    if (createdStore) snap.storesById.set(createdStore.id, createdStore);
+    const where = resolveWhere(updated, snap.storesById).speech;
+    return {
+      text: `Saved: ${itemLabel(updated)} lives at ${where}. That's where I'll send you next time.`,
+      data: { item: itemLabel(updated), where: resolveWhere(updated, snap.storesById).data, store_created: Boolean(createdStore) },
+    };
+  }
+
+  /** Finish shop, as the app's ⋮ menu does it: the whole basket goes back on the shelf. */
+  async finishShop() {
+    const snap = await this.scopedSnapshot(undefined);
+    const basket = snap.items.filter(isBasket);
+    if (!basket.length) {
+      return { text: `The basket is empty — nothing to put away. ${this.summarize(snap.items)}`, data: { finished: 0 } };
+    }
+    const now = Date.now();
+    await this.commit({ items: basket.map((i) => ({ ...i, onList: false, updatedAt: now })) });
+    const stillToBuy = snap.items.filter(isActive).length;
+    return {
+      text: `Shop finished — ${basket.length} item(s) put away on the shelf for next time.${stillToBuy ? ` ${stillToBuy} still to buy.` : ''}`,
+      data: { finished: basket.length },
+    };
+  }
+}

@@ -15,6 +15,7 @@ build fails until one is set. That is the single most common first-run problem.
 ./gradlew assembleDebug testDebugUnitTest     # what CI runs; must stay green
 ./gradlew testDebugUnitTest                   # unit tests only, ~10s warm
 node --test 'server/test/*.mjs'                      # sync relay protocol tests
+node --test 'mcp/test/*.mjs'                         # MCP voice-trip tests (real relay, in-process)
 ```
 
 Test count after a run (the suite is the spec; read it before changing pricing maths):
@@ -40,6 +41,8 @@ keyboard-related can be verified. Say so instead of claiming a screen "works".
 - `app/src/main/java/com/ratsey/thelist/sync/` — sync client/engine for the relay in `server/`.
 - `app/src/main/java/com/ratsey/thelist/update/` — update checker and APK download.
 - `server/` — the tiny Node sync relay; `deploy/kamatera/` — its VPS deployment.
+- `mcp/` — MCP server for voice shopping: a sync client (same relay protocol, `v: 1` payloads)
+  exposing to-buy → basket → shelf moves as tools. No Android change; its writes are ordinary ops.
 - `parity/` + `ios/TheListKit/` — the money-and-labels behaviour contract and its Swift port;
   both assert `parity/domain-cases.json` (see `docs/ios-parity.md`).
 - `scripts/bump-version.sh`, `scripts/generate-keystore.sh`.

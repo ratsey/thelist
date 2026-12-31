@@ -73,6 +73,43 @@ test('members of the same list see each other\'s changes', async (t) => {
   assert.equal(pulled.seq, pushed.seq);
 });
 
+test('store operations are relayed like items', async (t) => {
+  const server = await startServer();
+  t.after(() => server.close());
+
+  const created = await fetch(`${server.base}/v1/lists`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ memberName: 'Sam', listName: 'Groceries' }),
+  }).then((r) => r.json());
+
+  const storeOp = {
+    id: 'op-store',
+    entity: 'store',
+    entityId: 'store-1',
+    payload: JSON.stringify({ v: 1, id: 'store-1', listId: 'groceries', name: 'Walmart', createdAt: 1, updatedAt: 2, deletedAt: null }),
+    updatedAt: 2,
+  };
+  const pushed = await fetch(`${server.base}/v1/lists/${created.code}/ops`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${created.token}`,
+    },
+    body: JSON.stringify({ deviceId: 'phone-a', ops: [storeOp] }),
+  }).then((r) => r.json());
+
+  assert.equal(pushed.accepted, 1);
+
+  const pulled = await fetch(`${server.base}/v1/lists/${created.code}/ops?since=0`, {
+    headers: { Authorization: `Bearer ${created.token}` },
+  }).then((r) => r.json());
+
+  assert.equal(pulled.ops.length, 1);
+  assert.equal(pulled.ops[0].entity, 'store');
+  assert.equal(JSON.parse(pulled.ops[0].payload).name, 'Walmart');
+});
+
 test('joins are rejected for lists that do not exist', async (t) => {
   const server = await startServer();
   t.after(() => server.close());

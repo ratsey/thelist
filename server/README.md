@@ -76,7 +76,7 @@ one needs a compatibility story rather than an edit.
 | --- | --- |
 | Protocol | `1`, reported as `protocol` by `GET /health` |
 | Payload shape | every op payload carries `"v": 1` |
-| Entities | `item`, `receipt`, `line` |
+| Entities | `item`, `store`, `receipt`, `line` |
 | Invite code | 8 chars from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (32 symbols; no `0`, `O`, `1`, `I`) |
 | Member token | 24 random bytes, hex |
 | Push batch | 200 ops |
