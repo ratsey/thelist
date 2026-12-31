@@ -248,9 +248,14 @@ class ItemRepository(private val db: AppDatabase) {
 
     suspend fun restoreAll(items: List<Item>) {
         if (items.isEmpty()) return
+        // Stamp the restore as now. The snapshots carry the timestamps from before
+        // the action being undone, and last-write-wins would discard this restore
+        // wherever that newer op already landed — this device keeps the pre-undo
+        // state forever, because sync never redelivers a past sequence.
+        val restored = items.map { it.copy(updatedAt = System.currentTimeMillis()) }
         db.withTransaction {
-            dao.upsertAll(items)
-            enqueueAll(items)
+            dao.upsertAll(restored)
+            enqueueAll(restored)
         }
     }
 

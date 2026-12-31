@@ -3,6 +3,7 @@ package com.ratsey.thelist.data
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.ratsey.thelist.receipt.ItemMatcher
+import com.ratsey.thelist.sync.SyncPayloads
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -143,6 +144,40 @@ class ItemRepositoryTest {
         val shelf = rows().filter { !it.onList }
         assertEquals(3, shelf.size)
         assertEquals(listOf("Full Fat", "Oat", "Skimmed"), shelfGroups(shelf).single().variants)
+    }
+
+    @Test
+    fun `undoing a put-away wins last-write-wins over the shelve op`() = runBlocking {
+        repository.add("Pink Smirnoff")
+        val before = rows().single()
+
+        repository.putAway(before)
+        val shelved = db.itemDao().byId(before.id)!!
+
+        // The undo restores the pre-shelve snapshot; stamped fresh, it is the
+        // newest write and lands everywhere the shelve already has.
+        repository.restoreAll(listOf(before))
+
+        val restored = db.itemDao().byId(before.id)!!
+        assertTrue(restored.onList)
+        assertTrue(SyncPayloads.shouldApply(restored.updatedAt, shelved.updatedAt))
+    }
+
+    @Test
+    fun `undoing a basket clear wins last-write-wins over the archive ops`() = runBlocking {
+        repository.add("Milk")
+        val item = rows().single()
+        repository.complete(item)
+
+        val bought = repository.clearBasket()
+        val archived = db.itemDao().byId(item.id)!!
+
+        repository.restoreAll(bought)
+
+        val restored = db.itemDao().byId(item.id)!!
+        assertTrue(restored.onList)
+        assertTrue(restored.completedAt != null)
+        assertTrue(SyncPayloads.shouldApply(restored.updatedAt, archived.updatedAt))
     }
 
     @Test
