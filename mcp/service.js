@@ -68,7 +68,15 @@ function findItem(items, query) {
   const exact = items.filter((i) => productKey(i.name, i.variant) === wanted);
   if (exact.length === 1) return { item: exact[0], ambiguous: [] };
   if (exact.length > 1) {
-    return { item: null, ambiguous: [...exact].sort((a, b) => b.updatedAt - a.updatedAt) };
+    const sorted = [...exact].sort((a, b) => b.updatedAt - a.updatedAt);
+    // Rows that read identically can't be told apart by voice — asking would
+    // stall the shop for nothing, so the most recently edited one answers,
+    // the same tiebreak the app's add uses. Genuinely different rows (types,
+    // amounts) stay ambiguous and get asked about.
+    if (sorted.every((i) => itemLabel(i) === itemLabel(sorted[0]))) {
+      return { item: sorted[0], ambiguous: [] };
+    }
+    return { item: null, ambiguous: sorted };
   }
   const q = nameKey(query);
   const scored = items.map((item) => {
@@ -89,7 +97,12 @@ function findItem(items, query) {
   }).filter((s) => s.score >= 0).sort((a, b) => b.score - a.score);
   if (!scored.length) return { item: null, ambiguous: [] };
   if (scored.length > 1 && scored[0].score === scored[1].score) {
-    return { item: null, ambiguous: scored.filter((s) => s.score === scored[0].score).map((s) => s.item) };
+    const tied = scored.filter((s) => s.score === scored[0].score).map((s) => s.item)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    if (tied.every((i) => itemLabel(i) === itemLabel(tied[0]))) {
+      return { item: tied[0], ambiguous: [] };
+    }
+    return { item: null, ambiguous: tied };
   }
   return { item: scored[0].item, ambiguous: [] };
 }
@@ -362,12 +375,36 @@ export class ShoppingListService {
   async markInCart({ name, store, price, priceUnit } = {}) {
     const snap = await this.scopedSnapshot(store);
     const active = snap.active;
-    const item = name
-      ? requireItem(active, name, 'to-buy ')
-      : active[0];
+    let item = null;
+    let fromShelf = false;
+    if (name) {
+      // A named pick-up is taken wherever the row lives and in whatever order:
+      // the shopper is holding the thing, so its turn in the walk order is
+      // irrelevant, and the item it jumped ahead of simply stays next. The
+      // search spans every shop — a name said aloud beats a scope param.
+      const { item: found, ambiguous } = findItem(snap.items, name);
+      if (ambiguous.length) {
+        throw new Error(`"${name}" matches more than one row: ${ambiguous.map((i) => itemLabel(i)).join(', ')}. Say which one (with its type if it has one).`);
+      }
+      if (!found) {
+        throw new Error(`"${name}" isn't on the list or the shelf — I can't pick up what the list doesn't know. Say "add ${name} to the list" first if you want it bought.`);
+      }
+      if (isBasket(found)) {
+        const [next] = active;
+        const nextText = next ? ` ${nextSpeech(next, snap.storesById, this, snap.state)}` : " That's everything.";
+        return {
+          text: `${itemLabel(found)} is already in the basket.${nextText} ${this.summarize(snap.items)}`,
+          data: { picked: null, already: true, next: next ? next.name : null },
+        };
+      }
+      item = found;
+      fromShelf = isShelf(found);
+    } else {
+      item = active[0];
+    }
     if (!item) return { text: `Nothing left to pick up. ${this.summarize(snap.items)}`, data: { picked: null, next: null } };
     const now = Date.now();
-    const updated = { ...item, completedAt: now, updatedAt: now };
+    const updated = { ...item, onList: true, completedAt: now, updatedAt: now };
     const priceJustGiven = price !== undefined && price !== null;
     let purchase = null;
     if (priceJustGiven) {
@@ -387,14 +424,15 @@ export class ShoppingListService {
       lines: purchase ? [purchase.line] : [],
     });
     item.completedAt = now; // keep the snapshot honest for the summary below
+    item.onList = true;
     const questions = this.pickupQuestions(item, snap.state, snap.storesById, { priceJustGiven });
     const remaining = active.filter((i) => i.id !== item.id);
     const [next] = remaining;
-    const head = `Got it — ${itemLabel(updated)} is in the basket.${questions ? ` ${questions}` : ''}`;
+    const head = `Got it — ${itemLabel(updated)} is in the basket.${fromShelf ? ' It was on the shelf — bought now.' : ''}${questions ? ` ${questions}` : ''}`;
     const text = next
       ? `${head} ${nextSpeech(next, snap.storesById, this, snap.state)} ${this.summarize(snap.items)}`
       : `${head} That's everything. ${this.summarize(snap.items)}`;
-    return { text, data: { picked: itemLabel(updated), price: updated.price ?? null, next: next ? next.name : null } };
+    return { text, data: { picked: itemLabel(updated), price: updated.price ?? null, from_shelf: fromShelf, next: next ? next.name : null } };
   }
 
   async skipItem({ name, store } = {}) {

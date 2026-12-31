@@ -59,6 +59,12 @@ must be before pick-up asks to confirm it; default 45) and
   `set_item_location`. A row that knows its price and place asks nothing.
 - "Got it, $3.49" → same, with the price saved on the row and recorded in
   the price history, as a typed price in the app is.
+- "Picked up coffee" when milk was next → `mark_item_in_cart` with the name:
+  coffee moves now, milk stays next. Naming an item already in the basket is
+  a harmless confirmation; naming a shelf item records it bought straight
+  away. Identical duplicate rows resolve to the most recently edited one;
+  genuinely different types of one product (full fat vs skimmed) still ask
+  which one.
 - "Coffee is $3.49" / "still $3.49" → `set_item_price` (no name = the item
   just picked up): a new figure saves and records a purchase line; restating
   the saved figure confirms it and refreshes its freshness stamp.

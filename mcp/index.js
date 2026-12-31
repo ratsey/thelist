@@ -53,12 +53,12 @@ const TOOLS = [
   },
   {
     name: 'get_next_item',
-    description: "Get the next item to buy, with where to find it (shop and aisle saved on the row, or a typical Walmart layout hint when nothing is saved) and its saved price with how fresh that price is. Use when the user asks what's next or where to go. Keep the reply short and spoken-friendly.",
+    description: "Get the next item to buy, with where to find it (shop and aisle saved on the row, or a typical Walmart layout hint when nothing is saved) and its saved price with how fresh that price is. Use when the user asks what's next or where to go. Keep the reply short and spoken-friendly. This is a walking-order suggestion only: the user may pick up any item by name at any time (see mark_item_in_cart), and the skipped-over next item stays next.",
     inputSchema: { type: 'object', properties: { store: { ...str, description: 'Only consider items saved under this shop, e.g. "Walmart".' } } },
   },
   {
     name: 'mark_item_in_cart',
-    description: "Move an item into the basket (picked up). Call when the user says 'got it', 'picked it up', or 'in the cart', or names what they just picked. Omit name to move the current next item — pass the same store you scoped get_next_item with, or it moves the next item of the whole list. This is the main in-store voice flow. Only pass price/price_unit if the user actually stated a price; never ask for one unprompted. The reply asks about a missing price, a stale saved price to confirm, and a missing shop/aisle when the row lacks them — relay those questions to the user, then save their answers with set_item_price / set_item_location. Returns the next item.",
+    description: "Move an item into the basket (picked up). Call when the user says 'got it', 'picked it up', or 'in the cart', or names what they just picked. Omit name to move the current next item — pass the same store you scoped get_next_item with, or it moves the next item of the whole list. IMPORTANT: whenever the user NAMES the item ('picked up coffee'), pass that name even if it is not next — out-of-sequence pick-ups are normal; the named row moves and the skipped-over next item stays next. Naming an item already in the basket is a harmless no-op confirmation; naming a shelf item records it bought. This is the main in-store voice flow. Only pass price/price_unit if the user actually stated a price; never ask for one unprompted. The reply asks about a missing price, a stale saved price to confirm, and a missing shop/aisle when the row lacks them — relay those questions to the user, then save their answers with set_item_price / set_item_location. Returns the next item.",
     inputSchema: { type: 'object', properties: { name: str, store: str, price: { type: 'number' }, price_unit: str } },
   },
   {
