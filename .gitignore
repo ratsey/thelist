@@ -17,6 +17,7 @@ server/*.db
 server/*.db-wal
 server/*.db-shm
 server/node_modules/
+mcp/.thelist-mcp-state.json
 artifacts/
 deploy/kamatera/deploy.env
 deploy/kamatera/.env

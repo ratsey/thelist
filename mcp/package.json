@@ -1,0 +1,15 @@
+{
+  "name": "thelist-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP server for The List: voice-guided shopping over the shared list",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "start:http": "node index.js --http",
+    "test": "node --test test/"
+  }
+}

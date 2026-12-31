@@ -47,14 +47,14 @@
     <string name="action_name_and_type">Name and type</string>
     <string name="action_add_type">Add another type</string>
     <string name="action_scan_code">Scan the barcode</string>
-    <string name="action_make_variant">Make a version of…</string>
-    <string name="variant_move_title">Version of what?</string>
-    <string name="variant_move_body">%1$s becomes a version of a product you already keep, with its own prices. Pick the product.</string>
-    <string name="variant_move_empty">Nothing else to join yet — add another item first.</string>
+    <string name="action_make_type">Make a type of…</string>
+    <string name="type_move_title">Type of what?</string>
+    <string name="type_move_body">%1$s becomes a type of a product you already keep, with its own prices. Pick the product.</string>
+    <string name="type_move_empty">Nothing else to join yet — add another item first.</string>
     <string name="add_type_title">Another type of %1$s</string>
     <string name="add_type_body">Its own row and its own prices, in the same shop and aisle.</string>
-    <string name="rename_variant">Type</string>
-    <string name="rename_variant_hint">semi skimmed, boneless skinless</string>
+    <string name="type_label">Type</string>
+    <string name="type_hint">semi skimmed, boneless skinless</string>
     <string name="action_delete">Delete</string>
     <string name="action_put_away">Put away</string>
     <string name="action_cancel">Cancel</string>
@@ -71,11 +71,11 @@
     <string name="shelf_empty_title">Nothing on the shelf yet</string>
     <string name="shelf_empty_body">Swipe an item left to put it away, or clear your basket after a shop, and it waits here so next week\'s list takes a swipe instead of typing.</string>
     <string name="shelf_no_matches">Nothing matches that</string>
-    <string name="shelf_variants_body">Pick a version to rename, place or delete.</string>
+    <string name="shelf_types_body">Pick a type to rename, place or delete.</string>
     <string name="shelf_no_type">No type</string>
-    <plurals name="shelf_variants_available">
-        <item quantity="one">%d variant available</item>
-        <item quantity="other">%d variants available</item>
+    <plurals name="shelf_types_available">
+        <item quantity="one">%d type available</item>
+        <item quantity="other">%d types available</item>
     </plurals>
 
     <string name="action_placement">Where and how much</string>
@@ -101,8 +101,8 @@
     <string name="placement_for">for</string>
     <string name="placement_unit_other">Other</string>
     <string name="placement_per">Per</string>
-    <string name="placement_variant">Type</string>
-    <string name="placement_variant_hint">bone in, semi skimmed</string>
+    <string name="placement_type">Type</string>
+    <string name="placement_type_hint">bone in, semi skimmed</string>
     <string name="group_no_location">No aisle</string>
 
     <string name="shop_pill_all">All shops</string>
@@ -210,8 +210,8 @@
     <string name="msg_readded">Back on the list</string>
     <string name="msg_type_added">Added another type</string>
     <string name="msg_already_shelf">Already on the shelf</string>
-    <string name="msg_variant_moved">Now a version</string>
-    <string name="msg_variant_taken">That product already has this version</string>
+    <string name="msg_type_moved">Now a type of it</string>
+    <string name="msg_type_taken">That product already has this type</string>
     <string name="msg_moved_basket">Moved to your basket</string>
     <string name="msg_moved_active">Back on the list</string>
     <string name="msg_deleted">Deleted</string>
@@ -289,6 +289,6 @@
     <string name="scan_detail">%1$s · %2$s</string>
     <string name="scan_failed">The scan did not read — try again</string>
 
-    <string name="variant_prompt_title">Which one?</string>
-    <string name="variant_prompt_body">This one comes in more than one version — pick the one to put on the list.</string>
+    <string name="type_prompt_title">Which one?</string>
+    <string name="type_prompt_body">This one comes in more than one type — pick the one to put on the list.</string>
 </resources>

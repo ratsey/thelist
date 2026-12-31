@@ -21,7 +21,9 @@ const MAX_BODY_BYTES = 1_000_000;
 const PROTOCOL_VERSION = 1;
 const MAX_OPS_PER_PUSH = 200;
 const MAX_PULL = 500;
-const ENTITIES = new Set(['item', 'receipt', 'line']);
+// Every entity the apps push. 'store' has been pushed since shops landed on items
+// (StoreRepository enqueues ENTITY_STORE ops); omitting it dropped shared shops silently.
+const ENTITIES = new Set(['item', 'store', 'receipt', 'line']);
 
 class HttpError extends Error {
   constructor(status, message) {
