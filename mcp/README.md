@@ -40,18 +40,28 @@ Config: `THE_LIST_SERVER_URL` (relay base), `THE_LIST_CODE` (the 8-character
 shared-list code), optional `THE_LIST_TOKEN` (member token — without it the
 MCP joins as `THE_LIST_MEMBER_NAME`, default "Voice assistant", and remembers
 its token in `.thelist-mcp-state.json`, gitignored), `THE_LIST_STATE_FILE`
-to move that token file.
+to move that token file, `THE_LIST_PRICE_STALE_DAYS` (how old a saved price
+must be before pick-up asks to confirm it; default 45) and
+`THE_LIST_CURRENCY` (symbol spoken with prices; default "$").
 
 ## Voice flow
 
 - "What's next?" → `get_next_item`: the next to-buy row in walking order
   (grouped by aisle, unplaced last — the app's own order), with the shop and
-  aisle saved on the row. Nothing saved? A typical Walmart layout hint,
-  labelled as a guess.
+  aisle saved on the row and its saved price. Nothing saved for where?
+  A typical Walmart layout hint, labelled as a guess.
 - "Got it" → `mark_item_in_cart` with no name moves that next item into the
   basket and speaks the following one. Pass the same `store` you scoped
-  "what's next" with, or it moves the next item of the whole list.
-- "Got it, $3.49" → same, with the price recorded on the row.
+  "what's next" with, or it moves the next item of the whole list. If the
+  row has no price, a saved price gone stale (45 days by default — see
+  `THE_LIST_PRICE_STALE_DAYS`), or no shop/aisle saved, the reply asks about
+  exactly those; the answers are saved with `set_item_price` /
+  `set_item_location`. A row that knows its price and place asks nothing.
+- "Got it, $3.49" → same, with the price saved on the row and recorded in
+  the price history, as a typed price in the app is.
+- "Coffee is $3.49" / "still $3.49" → `set_item_price` (no name = the item
+  just picked up): a new figure saves and records a purchase line; restating
+  the saved figure confirms it and refreshes its freshness stamp.
 - "Skip the milk" → `skip_item`: away on the shelf, not deleted.
 - "Put that back" → `put_item_back`: basket → to buy, or shelf → to buy.
 - "Where's the coffee?" → `find_item_location`.
@@ -62,7 +72,7 @@ to move that token file.
 
 Tools, in app vocabulary: `get_shopping_list`, `get_next_item`,
 `mark_item_in_cart`, `skip_item`, `put_item_back`, `add_item`, `remove_item`,
-`find_item_location`, `set_item_location`, `finish_shop`.
+`find_item_location`, `set_item_location`, `set_item_price`, `finish_shop`.
 
 ## Notes
 
@@ -70,6 +80,13 @@ Tools, in app vocabulary: `get_shopping_list`, `get_next_item`,
   putting away clears `onList` and leaves `completedAt` alone, finish shop
   archives the basket the same way. Payloads are the `v: 1` shapes from
   `SyncPayloads.kt`, additive fields included.
+- Price freshness: rows carry an additive `priceUpdatedAt` stamp the apps
+  ignore. The MCP writes it when it sets or confirms a price, and infers it
+  for app-written ops (a price first seen or changed stamps at that op; moves
+  don't refresh it). Freshness is the newest of that stamp and the last
+  recorded purchase, so a price confirmed by the till doesn't go stale.
+  Confirming the same figure refreshes the stamp without writing a second
+  purchase line — the app's own rule for its price prompt.
 - The MCP needs a relay that relays `store` ops (so a shop it creates reaches
   the phones). `server/index.js` does; older deployed relays dropped them.
 - Every tool call pulls first, so a list edited on the phone seconds ago is

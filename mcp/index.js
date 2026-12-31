@@ -14,6 +14,8 @@
  *                         remembers the token in THE_LIST_STATE_FILE)
  *   THE_LIST_STATE_FILE   where the joined token is kept (gitignored)
  *   THE_LIST_MEMBER_NAME  name the MCP joins as (default "Voice assistant")
+ *   THE_LIST_PRICE_STALE_DAYS  days before a saved price is worth re-confirming (default 45)
+ *   THE_LIST_CURRENCY     symbol spoken with prices (default "$")
  */
 
 import { createServer } from 'node:http';
@@ -34,7 +36,12 @@ function makeService() {
     memberName: process.env.THE_LIST_MEMBER_NAME || 'Voice assistant',
     stateFile: process.env.THE_LIST_STATE_FILE || join(HERE, '.thelist-mcp-state.json'),
   });
-  return { client, service: new ShoppingListService(client) };
+  const staleDays = Number.parseInt(process.env.THE_LIST_PRICE_STALE_DAYS || '', 10);
+  const service = new ShoppingListService(client, {
+    priceStaleDays: Number.isFinite(staleDays) && staleDays > 0 ? staleDays : 45,
+    currency: process.env.THE_LIST_CURRENCY || '$',
+  });
+  return { client, service };
 }
 
 const str = { type: 'string' };
@@ -46,12 +53,12 @@ const TOOLS = [
   },
   {
     name: 'get_next_item',
-    description: "Get the next item to buy, with where to find it (shop and aisle saved on the row, or a typical Walmart layout hint when nothing is saved). Use when the user asks what's next or where to go. Keep the reply short and spoken-friendly.",
+    description: "Get the next item to buy, with where to find it (shop and aisle saved on the row, or a typical Walmart layout hint when nothing is saved) and its saved price with how fresh that price is. Use when the user asks what's next or where to go. Keep the reply short and spoken-friendly.",
     inputSchema: { type: 'object', properties: { store: { ...str, description: 'Only consider items saved under this shop, e.g. "Walmart".' } } },
   },
   {
     name: 'mark_item_in_cart',
-    description: "Move an item into the basket (picked up). Call when the user says 'got it', 'picked it up', or 'in the cart', or names what they just picked. Omit name to move the current next item — pass the same store you scoped get_next_item with, or it moves the next item of the whole list. This is the main in-store voice flow. Only pass price/price_unit if the user actually stated a price; never ask for one unprompted. Returns the next item.",
+    description: "Move an item into the basket (picked up). Call when the user says 'got it', 'picked it up', or 'in the cart', or names what they just picked. Omit name to move the current next item — pass the same store you scoped get_next_item with, or it moves the next item of the whole list. This is the main in-store voice flow. Only pass price/price_unit if the user actually stated a price; never ask for one unprompted. The reply asks about a missing price, a stale saved price to confirm, and a missing shop/aisle when the row lacks them — relay those questions to the user, then save their answers with set_item_price / set_item_location. Returns the next item.",
     inputSchema: { type: 'object', properties: { name: str, store: str, price: { type: 'number' }, price_unit: str } },
   },
   {
@@ -80,6 +87,11 @@ const TOOLS = [
     inputSchema: { type: 'object', required: ['name'], properties: { name: str } },
   },
   {
+    name: 'set_item_price',
+    description: "Save what an item costs ('milk is $4.29', 'coffee $3.49 each'). With no name, it prices the most recently picked-up item — the answer to the question mark_item_in_cart asks at pick-up. Restating the saved price confirms it and refreshes how fresh it is; a new figure is also recorded in the app's price history. clear=true removes the price.",
+    inputSchema: { type: 'object', properties: { name: str, price: { type: 'number' }, price_unit: str, clear: { type: 'boolean' } } },
+  },
+  {
     name: 'set_item_location',
     description: "Save where an item actually is ('coffee is Walmart, aisle A6'). Creates the shop if it doesn't exist yet. Saved locations are kept on the row and sync to the app.",
     inputSchema: { type: 'object', required: ['name'], properties: { name: str, store: str, aisle: str } },
@@ -101,6 +113,7 @@ async function callTool(service, name, args = {}) {
     case 'add_item': return service.addItem({ name: args.name, variant: args.variant, amount: args.amount, store: args.store, aisle: args.aisle, price: args.price, priceUnit: args.price_unit });
     case 'remove_item': return service.removeItem({ name: args.name });
     case 'find_item_location': return service.findLocation({ name: args.name });
+    case 'set_item_price': return service.setItemPrice({ name: args.name, price: args.price, priceUnit: args.price_unit, clear: !!args.clear });
     case 'set_item_location': return service.setLocation({ name: args.name, store: args.store, aisle: args.aisle });
     case 'finish_shop': return service.finishShop();
     default: throw new Error(`Unknown tool: ${name}`);

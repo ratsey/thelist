@@ -162,10 +162,12 @@ If you would rather not run a server, the sync layer is deliberately a small int
 ## Voice assistant (MCP)
 
 [`mcp/`](mcp/README.md) is an MCP server that works the same shared list hands-free in the
-shop: "what's next?" speaks the next item and the shop/aisle saved on its row, "got it" moves
-it into the basket and speaks the following one. It is a sync client like the apps — it joins
-with the list code and pushes the same ops through the relay — so the phones see every move.
-See [mcp/README.md](mcp/README.md) for running it (stdio or HTTP).
+shop: "what's next?" speaks the next item, the shop/aisle saved on its row and its saved price,
+and "got it" moves it into the basket and speaks the following one. A row with no price or
+aisle — or a price gone stale — gets asked about at pick-up, and the answer is saved on the
+row. It is a sync client like the apps — it joins with the list code and pushes the same ops
+through the relay — so the phones see every move. See [mcp/README.md](mcp/README.md) for
+running it (stdio or HTTP).
 
 ## Design notes
 
