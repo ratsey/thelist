@@ -131,6 +131,21 @@ class ItemRepositoryTest {
     }
 
     @Test
+    fun `a row can join a product that already has two types`() = runBlocking {
+        repository.add("Milk / Full Fat", onList = false)
+        repository.add("Milk / Skimmed", onList = false)
+        repository.add("Oat Milk", onList = false)
+        val oat = rows().first { it.name == "Oat Milk" }
+
+        val outcome = repository.makeVariant(oat, "Milk", "Oat")
+
+        assertEquals(ItemRepository.VariantOutcome.Moved, outcome)
+        val shelf = rows().filter { !it.onList }
+        assertEquals(3, shelf.size)
+        assertEquals(listOf("Full Fat", "Oat", "Skimmed"), shelfGroups(shelf).single().variants)
+    }
+
+    @Test
     fun `the prices a row earned move with it`() = runBlocking {
         repository.add("Green Tea", onList = false)
         val green = rows().single()

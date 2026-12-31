@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -462,13 +464,17 @@ fun MakeVariantDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    Column(
+                    // A lazy list, not a scrollable column: inside an AlertDialog a
+                    // scroll column can measure past the dialog and push the type
+                    // field and buttons off-screen on a long product list, which
+                    // reads as the list being capped. Bounded, it always measures
+                    // to its cap and scrolls within it.
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 220.dp)
-                            .verticalScroll(rememberScrollState()),
+                            .heightIn(max = 220.dp),
                     ) {
-                        products.forEach { name ->
+                        items(products, key = { it }) { name ->
                             val selected = name == product
                             Row(
                                 modifier = Modifier
