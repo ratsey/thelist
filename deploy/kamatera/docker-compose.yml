@@ -1,6 +1,7 @@
-# Kamatera deployment: the sync relay only. TLS and routing are handled by the
-# existing Nginx on the host (AfPins), so no second reverse proxy is needed.
-# The relay is published to loopback only; Nginx proxies the public subdomain to it.
+# Kamatera deployment: the sync relay and its MCP voice server. TLS and routing
+# are handled by the existing Nginx on the host (AfPins), so no second reverse
+# proxy is needed. Both services publish to loopback only; Nginx proxies the
+# public subdomain to them (/ -> relay :8080, /mcp -> MCP :8787).
 services:
   sync:
     build:
@@ -14,5 +15,24 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
 
+  mcp:
+    build:
+      context: ../../mcp
+    restart: unless-stopped
+    environment:
+      THE_LIST_SERVER_URL: http://sync:8080
+      THE_LIST_STATE_FILE: /data/mcp-state.json
+    # THE_LIST_CODE (shared list code) and THE_LIST_MCP_TOKEN (bearer for
+    # callers) live in ./mcp.env (0600, gitignored) next to this file.
+    env_file:
+      - ./mcp.env
+    volumes:
+      - mcp-data:/data
+    ports:
+      - "127.0.0.1:8787:8787"
+    depends_on:
+      - sync
+
 volumes:
   sync-data:
+  mcp-data:

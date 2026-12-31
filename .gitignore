@@ -21,6 +21,7 @@ mcp/.thelist-mcp-state.json
 artifacts/
 deploy/kamatera/deploy.env
 deploy/kamatera/.env
+deploy/kamatera/mcp.env
 
 # Swift build products, and the Xcode project XcodeGen generates (never committed)
 .build/
