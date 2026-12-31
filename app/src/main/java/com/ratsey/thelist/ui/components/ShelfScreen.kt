@@ -224,7 +224,7 @@ fun ShelfScreen(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Text(
-                        text = stringResource(R.string.shelf_variants_body),
+                        text = stringResource(R.string.shelf_types_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -464,7 +464,7 @@ private fun ShelfRow(
                         // Not a type, so not italic: it is the count of types you can choose from.
                         Text(
                             text = pluralStringResource(
-                                R.plurals.shelf_variants_available,
+                                R.plurals.shelf_types_available,
                                 variantsAvailable,
                                 variantsAvailable,
                             ),

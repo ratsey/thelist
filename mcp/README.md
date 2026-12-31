@@ -75,6 +75,15 @@ must be before pick-up asks to confirm it; default 45) and
   (creating the shop if needed) so it's there next trip, in the app too.
 - "Add rice to my list", "I'm done" → `add_item` (a shelf/basket name revives
   its row, as in the app), `finish_shop` (the basket goes on the shelf).
+- Unrecognized or colliding names clarify instead of guessing: "add milk"
+  beside Milk (Full Fat) creates nothing and asks which milk — that one, a
+  different type, or plain — and the answer is recorded with the `type`
+  parameter (or `confirm_new` for a deliberate plain row). A new variety is
+  always a type of the existing product, never an unrelated row, and an
+  exact name+type already listed is reported, not duplicated. Names that
+  match nothing come back with the closest rows as "did you mean…?"
+  suggestions. (The tool calls it `type`; the sync payload key remains
+  `variant`, frozen for installed apps.)
 
 Tools, in app vocabulary: `get_shopping_list`, `get_next_item`,
 `mark_item_in_cart`, `skip_item`, `put_item_back`, `add_item`, `remove_item`,

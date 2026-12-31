@@ -10,17 +10,17 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  DEFAULT_LIST_ID, effectiveVariant, inferLocation, isActive, isBasket, isShelf,
+  DEFAULT_LIST_ID, effectiveType, inferLocation, isActive, isBasket, isShelf,
   itemMatcherProductKey, itemPayload, lastPurchaseFor, linePayload, liveItems,
-  liveStores, nameKey, parseNameVariant, productKey, productKeyOfRaw,
+  liveStores, nameKey, parseNameType, productKey, productKeyOfRaw,
   receiptPayload, storePayload, walkOrder,
 } from './client.js';
 
 const DAY_MS = 86_400_000;
 
 function itemLabel(item) {
-  const variant = effectiveVariant(item);
-  return `${item.amount ? `${item.amount} ` : ''}${item.name}${variant ? ` (${variant})` : ''}`;
+  const type = effectiveType(item);
+  return `${item.amount ? `${item.amount} ` : ''}${item.name}${type ? ` (${type})` : ''}`;
 }
 
 function resolveWhere(item, storesById) {
@@ -81,7 +81,7 @@ function findItem(items, query) {
   const q = nameKey(query);
   const scored = items.map((item) => {
     const name = nameKey(item.name);
-    const variant = nameKey(effectiveVariant(item) ?? '');
+    const variant = nameKey(effectiveType(item) ?? '');
     const whole = `${name} ${variant}`.trim();
     let score = -1;
     if (whole === q) score = 100;
@@ -107,12 +107,66 @@ function findItem(items, query) {
   return { item: scored[0].item, ambiguous: [] };
 }
 
+/**
+ * The nearest rows to what was said, for "did you mean…?" — scored on shared
+ * name/type tokens and prefix overlap, the loose end of the same matching
+ * findItem uses strictly. Labels only; deduped, best first.
+ */
+function suggestionsFor(items, query, limit = 3) {
+  const q = nameKey(query);
+  const qTokens = new Set(q.split(' ').filter(Boolean));
+  const scored = items.map((item) => {
+    const name = nameKey(item.name);
+    const whole = `${name} ${nameKey(effectiveType(item) ?? '')}`.trim();
+    let score = 0;
+    if (name.startsWith(q) || q.startsWith(name)) score += 2;
+    if (whole.includes(q)) score += 2;
+    score += whole.split(' ').filter((t) => t && qTokens.has(t)).length;
+    return { item, score };
+  }).filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score || b.item.updatedAt - a.item.updatedAt);
+  const labels = [];
+  for (const { item } of scored) {
+    const label = itemLabel(item);
+    if (!labels.includes(label)) labels.push(label);
+    if (labels.length >= limit) break;
+  }
+  return labels;
+}
+
+function statusText(item) {
+  return isActive(item) ? 'still to buy' : isBasket(item) ? 'in the basket' : 'on the shelf';
+}
+
+/**
+ * Rows a bare add might be colliding with: the same product under any type,
+ * or a near-identical name. Ranked to-buy first, then most recently edited.
+ */
+function clarificationCandidates(items, baseName) {
+  const baseKey = nameKey(baseName);
+  const rank = (i) => (isActive(i) ? 0 : isBasket(i) ? 1 : 2);
+  const sameBase = items.filter((i) => nameKey(parseNameType(i.name).name) === baseKey);
+  const nearName = items.filter((i) => {
+    if (sameBase.includes(i)) return false;
+    const nk = nameKey(i.name);
+    return nk.startsWith(baseKey) || baseKey.startsWith(nk);
+  });
+  return [...sameBase, ...nearName]
+    .sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
+    .slice(0, 4);
+}
+
 function requireItem(items, query, stateLabel) {
   const { item, ambiguous } = findItem(items, query);
   if (ambiguous.length) {
     throw new Error(`"${query}" matches more than one row: ${ambiguous.map((i) => itemLabel(i)).join(', ')}. Say which one (with its type if it has one).`);
   }
-  if (!item) throw new Error(`No ${stateLabel}row matching "${query}" is on the list.`);
+  if (!item) {
+    const suggestions = suggestionsFor(items, query);
+    throw new Error(suggestions.length
+      ? `No ${stateLabel}row matching "${query}" — did you mean ${suggestions.join(' or ')}? Say the full name, with its type if it has one.`
+      : `No ${stateLabel}row matching "${query}", and nothing similar on the list. Check the name, or add it first with add_item.`);
+  }
   return item;
 }
 
@@ -233,7 +287,7 @@ export class ShoppingListService {
       quantity: 1,
       unitPrice: price,
       lineTotal: price,
-      variant: effectiveVariant(item),
+      variant: effectiveType(item),
       priceUnit: priceUnit ?? null,
       matchedItemId: item.id,
       createdAt: now,
@@ -338,7 +392,7 @@ export class ShoppingListService {
         to_buy: toBuy.map((i) => {
           const info = this.priceInfo(i, snap.state);
           return {
-            name: i.name, variant: effectiveVariant(i), amount: i.amount,
+            name: i.name, type: effectiveType(i), amount: i.amount,
             ...resolveWhere(i, snap.storesById).data,
             price: info.price, unit: info.unit, price_updated_at: info.updated_at,
             age_days: info.age_days, stale: info.stale, last_paid: info.last_paid,
@@ -363,7 +417,7 @@ export class ShoppingListService {
       text: nextSpeech(next, snap.storesById, this, snap.state),
       data: {
         next: {
-          name: next.name, variant: effectiveVariant(next), amount: next.amount,
+          name: next.name, type: effectiveType(next), amount: next.amount,
           ...resolveWhere(next, snap.storesById).data,
           price: info.price, unit: info.unit, price_updated_at: info.updated_at,
           age_days: info.age_days, stale: info.stale, last_paid: info.last_paid,
@@ -387,7 +441,8 @@ export class ShoppingListService {
         throw new Error(`"${name}" matches more than one row: ${ambiguous.map((i) => itemLabel(i)).join(', ')}. Say which one (with its type if it has one).`);
       }
       if (!found) {
-        throw new Error(`"${name}" isn't on the list or the shelf — I can't pick up what the list doesn't know. Say "add ${name} to the list" first if you want it bought.`);
+        const suggestions = suggestionsFor(snap.items, name);
+        throw new Error(`"${name}" isn't on the list or the shelf${suggestions.length ? ` — did you mean ${suggestions.join(' or ')}?` : ''} I can't pick up what the list doesn't know. Say "add ${name} to the list" first if it's genuinely new.`);
       }
       if (isBasket(found)) {
         const [next] = active;
@@ -470,16 +525,16 @@ export class ShoppingListService {
     };
   }
 
-  async addItem({ name, variant, amount, store, aisle, price, priceUnit } = {}) {
+  async addItem({ name, type, amount, store, aisle, price, priceUnit, confirmNew } = {}) {
     if (!name || !String(name).trim()) throw new Error('add_item needs a name.');
     const snap = await this.scopedSnapshot(undefined);
     const now = Date.now();
-    const parsed = parseNameVariant(name);
-    const finalVariant = variant !== undefined ? (variant?.trim() ? String(variant).trim() : null) : parsed.variant;
+    const parsed = parseNameType(name);
+    const finalType = type !== undefined ? (type?.trim() ? String(type).trim() : null) : parsed.type;
 
     // Same identity rule as ItemRepository.add: name + type together, most
     // recently edited live row answers for the product.
-    const wanted = productKey(parsed.name, finalVariant);
+    const wanted = productKey(parsed.name, finalType);
     const existing = snap.items
       .filter((i) => productKey(i.name, i.variant) === wanted)
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
@@ -523,11 +578,31 @@ export class ShoppingListService {
       };
     }
 
+    // Nothing exact answers for this add. If the list already holds this
+    // product under a type (or a near-identical name), a bare add would
+    // silently double it — ask first, and create nothing until answered.
+    // An explicit type (param or "Name / Type") already answered, as does
+    // confirmNew for a deliberate plain row beside typed ones.
+    if (finalType == null && !confirmNew) {
+      const candidates = clarificationCandidates(snap.items, parsed.name);
+      if (candidates.length) {
+        const describe = candidates.map((i) => `${itemLabel(i)} — ${statusText(i)}`).join('; ');
+        return {
+          text: `Before I add "${parsed.name}": the list already has ${describe}. Is this one of those, a different type of ${parsed.name}, or plain ${parsed.name} with no type? Tell me the type, or say "add plain ${parsed.name}", and I'll record it accurately.`,
+          data: {
+            clarification_needed: true,
+            name: parsed.name,
+            candidates: candidates.map((i) => ({ label: itemLabel(i), status: statusText(i) })),
+          },
+        };
+      }
+    }
+
     const item = {
       id: randomUUID(),
       listId: DEFAULT_LIST_ID,
       name: parsed.name,
-      variant: finalVariant,
+      variant: finalType,
       amount: amount?.trim() ? String(amount).trim() : null,
       storeId: storeRow ? storeRow.id : null,
       location: aisle?.trim() ? String(aisle).trim() : null,

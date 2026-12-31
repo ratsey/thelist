@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -93,7 +94,6 @@ import androidx.compose.material3.HorizontalDivider
 import com.ratsey.thelist.data.unitPriceOf
 import com.ratsey.thelist.data.unitGroups
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.imePadding
 import com.ratsey.thelist.data.ItemNames
@@ -168,7 +168,7 @@ fun ItemActionsSheet(
             // scanned tea is a tea — which is a different question from "what else is this".
             SheetAction(
                 icon = Icons.Rounded.MergeType,
-                label = stringResource(R.string.action_make_variant),
+                label = stringResource(R.string.action_make_type),
                 onClick = onMakeVariant,
             )
             SheetAction(
@@ -270,7 +270,7 @@ fun ShelfActionsSheet(
             // scanned tea is a tea — which is a different question from "what else is this".
             SheetAction(
                 icon = Icons.Rounded.MergeType,
-                label = stringResource(R.string.action_make_variant),
+                label = stringResource(R.string.action_make_type),
                 onClick = onMakeVariant,
             )
             SheetAction(
@@ -343,8 +343,8 @@ fun RenameDialog(
                     value = variant,
                     onValueChange = { variant = it },
                     singleLine = true,
-                    label = { Text(stringResource(R.string.rename_variant)) },
-                    placeholder = { Text(stringResource(R.string.rename_variant_hint)) },
+                    label = { Text(stringResource(R.string.type_label)) },
+                    placeholder = { Text(stringResource(R.string.type_hint)) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = { if (text.isNotBlank()) onConfirm(text, variant) },
@@ -399,8 +399,8 @@ fun AddTypeDialog(
                     value = variant,
                     onValueChange = { variant = it },
                     singleLine = true,
-                    label = { Text(stringResource(R.string.rename_variant)) },
-                    placeholder = { Text(stringResource(R.string.rename_variant_hint)) },
+                    label = { Text(stringResource(R.string.type_label)) },
+                    placeholder = { Text(stringResource(R.string.type_hint)) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = { if (variant.isNotBlank()) onConfirm(variant) },
@@ -446,18 +446,18 @@ fun MakeVariantDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.variant_move_title)) },
+        title = { Text(stringResource(R.string.type_move_title)) },
         text = {
             Column {
                 Text(
-                    text = stringResource(R.string.variant_move_body, item.name),
+                    text = stringResource(R.string.type_move_body, item.name),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
                 if (products.isEmpty()) {
                     Text(
-                        text = stringResource(R.string.variant_move_empty),
+                        text = stringResource(R.string.type_move_empty),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -507,8 +507,8 @@ fun MakeVariantDialog(
                         value = variant,
                         onValueChange = { variant = it },
                         singleLine = true,
-                        label = { Text(stringResource(R.string.rename_variant)) },
-                        placeholder = { Text(stringResource(R.string.rename_variant_hint)) },
+                        label = { Text(stringResource(R.string.type_label)) },
+                        placeholder = { Text(stringResource(R.string.type_hint)) },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
                             onDone = {
@@ -794,7 +794,7 @@ fun PlacementDialog(
                     Box {
                         if (variant.isBlank()) {
                             Text(
-                                text = stringResource(R.string.placement_variant_hint),
+                                text = stringResource(R.string.placement_type_hint),
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontStyle = FontStyle.Italic,
                                 ),
@@ -1551,63 +1551,65 @@ fun ConfirmDialog(
 }
 
 /**
- * Which version of the product the swipe meant.
+ * Which type of the product the swipe meant.
  *
  * Asked at the gesture, because the shelf holds "Skimmed" and "Full Fat" as separate rows and
- * swiping one of them is a statement about the product, not about the version. Tapping a chip puts
- * that version on the list and closes the sheet: two taps, no detour through the details dialog.
+ * swiping one of them is a statement about the product, not about the type. Tapping a chip puts
+ * that type on the list and closes the dialog: two taps, no detour through the details dialog.
+ *
+ * A dialog in the middle of the screen, not a bottom sheet: the chips stack
+ * vertically there, and a product can collect any number of types — the stack
+ * scrolls when it outgrows the dialog instead of running off the bottom of
+ * the screen, which a sheet's fixed-height content would do.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun VariantSheet(
     prompt: VariantPrompt,
     onChoose: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = MaterialTheme.colorScheme
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = colors.surface,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            EyebrowText(stringResource(R.string.variant_prompt_title))
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = prompt.item.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.variant_prompt_body),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(16.dp))
-            // Wrapping rather than a sideways strip: there are rarely more than three versions,
-            // and one that falls off the edge is the one you needed.
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                prompt.choices.forEach { choice ->
-                    PillChip(
-                        selected = ItemNames.key(choice) == ItemNames.key(prompt.item.variant.orEmpty()),
-                        label = choice,
-                        onClick = { onChoose(choice) },
-                    )
+                EyebrowText(stringResource(R.string.type_prompt_title))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = prompt.item.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.type_prompt_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(16.dp))
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    prompt.choices.forEach { choice ->
+                        PillChip(
+                            selected = ItemNames.key(choice) == ItemNames.key(prompt.item.variant.orEmpty()),
+                            label = choice,
+                            onClick = { onChoose(choice) },
+                        )
+                    }
                 }
             }
         }

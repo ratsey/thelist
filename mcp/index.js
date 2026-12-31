@@ -73,8 +73,8 @@ const TOOLS = [
   },
   {
     name: 'add_item',
-    description: "Add an item to the to-buy list, optionally with its type ('Full Fat'), amount ('2 L'), shop ('Walmart'), aisle ('A6'), and expected price. A name already on the shelf or in the basket revives that row, as the app does.",
-    inputSchema: { type: 'object', required: ['name'], properties: { name: str, variant: str, amount: str, store: str, aisle: str, price: { type: 'number' }, price_unit: str } },
+    description: "Add an item to the to-buy list, optionally with its type ('Full Fat' — a type of the product, not a separate item), amount ('2 L'), shop ('Walmart'), aisle ('A6'), and expected price. A name already on the shelf or in the basket revives that row, as the app does, and an exact name+type already to buy is reported, never duplicated. If a bare name could collide with typed rows already kept (e.g. 'Milk' beside 'Milk (Full Fat)'), nothing is created: the reply asks which it is — relay that question, then call again with the type the user names, or with confirm_new=true for a deliberate plain row. A new variety is added by passing its type, never as an unrelated new item.",
+    inputSchema: { type: 'object', required: ['name'], properties: { name: str, type: str, amount: str, store: str, aisle: str, price: { type: 'number' }, price_unit: str, confirm_new: { type: 'boolean', description: 'Create a plain row beside typed ones, after clarification confirmed that is what the user wants.' } } },
   },
   {
     name: 'remove_item',
@@ -110,7 +110,7 @@ async function callTool(service, name, args = {}) {
     case 'mark_item_in_cart': return service.markInCart({ name: args.name, store: args.store, price: args.price, priceUnit: args.price_unit });
     case 'skip_item': return service.skipItem({ name: args.name, store: args.store });
     case 'put_item_back': return service.putBack({ name: args.name });
-    case 'add_item': return service.addItem({ name: args.name, variant: args.variant, amount: args.amount, store: args.store, aisle: args.aisle, price: args.price, priceUnit: args.price_unit });
+    case 'add_item': return service.addItem({ name: args.name, type: args.type, amount: args.amount, store: args.store, aisle: args.aisle, price: args.price, priceUnit: args.price_unit, confirmNew: !!args.confirm_new });
     case 'remove_item': return service.removeItem({ name: args.name });
     case 'find_item_location': return service.findLocation({ name: args.name });
     case 'set_item_price': return service.setItemPrice({ name: args.name, price: args.price, priceUnit: args.price_unit, clear: !!args.clear });

@@ -63,6 +63,14 @@ class ItemRepositoryTest {
         val shelf = rows().filter { !it.onList }
         assertEquals(3, shelf.size)
         assertEquals(listOf("Full Fat", "Oat", "Skimmed"), shelfGroups(shelf).single().variants)
+
+        // And a fourth: there is no two-type ceiling anywhere in the add path.
+        val fourth = repository.add("Milk / Soy", onList = false)
+
+        assertEquals(ItemRepository.AddOutcome.Added, fourth)
+        val grown = rows().filter { !it.onList }
+        assertEquals(4, grown.size)
+        assertEquals(listOf("Full Fat", "Oat", "Skimmed", "Soy"), shelfGroups(grown).single().variants)
     }
 
     @Test

@@ -26,30 +26,34 @@ export function nameKey(raw) {
   return String(raw ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-/** "Milk / Full Fat" -> { name: "Milk", variant: "Full Fat" }. First slash only. */
-export function parseNameVariant(raw) {
+/** "Milk / Full Fat" -> { name: "Milk", type: "Full Fat" }. First slash only. */
+export function parseNameType(raw) {
   const trimmed = String(raw ?? '').trim();
   const sep = /\s*\/\s*/.exec(trimmed);
   if (sep) {
-    const variant = trimmed.slice(sep.index + sep[0].length).trim();
-    if (variant) return { name: trimmed.slice(0, sep.index).trim(), variant };
+    const type = trimmed.slice(sep.index + sep[0].length).trim();
+    if (type) return { name: trimmed.slice(0, sep.index).trim(), type };
   }
-  return { name: trimmed, variant: null };
+  return { name: trimmed, type: null };
 }
 
-export function productKey(name, variant) {
-  const parsed = parseNameVariant(name);
-  return `${nameKey(parsed.name)}\u0000${nameKey(variant ?? parsed.variant ?? '')}`;
+export function productKey(name, type) {
+  const parsed = parseNameType(name);
+  return `${nameKey(parsed.name)}\u0000${nameKey(type ?? parsed.type ?? '')}`;
 }
 
 export function productKeyOfRaw(raw) {
-  const parsed = parseNameVariant(raw);
-  return productKey(parsed.name, parsed.variant);
+  const parsed = parseNameType(raw);
+  return productKey(parsed.name, parsed.type);
 }
 
-/** The type a row says it is: the field, or a slash still inside an old name. */
-export function effectiveVariant(item) {
-  return item.variant ?? parseNameVariant(item.name).variant;
+/**
+ * The type a row says it is: the field, or a slash still inside an old name.
+ * The payload field is still called "variant" on the wire (frozen for
+ * installed apps); "type" is the human name for it everywhere else.
+ */
+export function effectiveType(item) {
+  return item.variant ?? parseNameType(item.name).type;
 }
 
 // ---------------------------------------------------------------------------
@@ -463,7 +467,7 @@ export function historyKeyOf(productKey, variant) {
  * uses (product key + type). Newest purchase wins, as in the price summary.
  */
 export function lastPurchaseFor(state, item) {
-  const wanted = historyKeyOf(itemMatcherProductKey(item.name), effectiveVariant(item));
+  const wanted = historyKeyOf(itemMatcherProductKey(item.name), effectiveType(item));
   let best = null;
   for (const line of state.lines.values()) {
     if (line.deletedAt || line.listId !== DEFAULT_LIST_ID) continue;

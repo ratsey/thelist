@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../../server/index.js';
 import {
-  RelayClient, applyOp, emptyState, itemPayload, materialize, parseNameVariant,
+  RelayClient, applyOp, emptyState, itemPayload, materialize, parseNameType,
   productKey, productKeyOfRaw, storePayload, walkOrder,
 } from '../client.js';
 import { ShoppingListService } from '../service.js';
@@ -98,9 +98,9 @@ test('materialise is last-write-wins, ties go to the incoming op, tombstones sti
 });
 
 test('name + type identity mirrors ItemNames.kt, including a slash left in an old name', () => {
-  assert.deepEqual(parseNameVariant('Milk / Full Fat'), { name: 'Milk', variant: 'Full Fat' });
-  assert.deepEqual(parseNameVariant('Oil / Olive / Extra Virgin'), { name: 'Oil', variant: 'Olive / Extra Virgin' });
-  assert.deepEqual(parseNameVariant('Milk /'), { name: 'Milk /', variant: null });
+  assert.deepEqual(parseNameType('Milk / Full Fat'), { name: 'Milk', type: 'Full Fat' });
+  assert.deepEqual(parseNameType('Oil / Olive / Extra Virgin'), { name: 'Oil', type: 'Olive / Extra Virgin' });
+  assert.deepEqual(parseNameType('Milk /'), { name: 'Milk /', type: null });
   // A pre-types row stores "Milk / Full Fat" as the name; a typed add must meet it.
   assert.equal(productKey('Milk / Full Fat', null), productKeyOfRaw('milk/fullfat'.replace('fullfat', 'full fat')));
   assert.notEqual(productKey('Milk', 'Skimmed'), productKeyOfRaw('Milk / Full Fat'));

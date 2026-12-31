@@ -403,10 +403,10 @@ class ListViewModel(
         viewModelScope.launch {
             when (repository.makeVariant(item, product, variant)) {
                 ItemRepository.VariantOutcome.AlreadyTaken ->
-                    _messages.send(UiMessage(R.string.msg_variant_taken))
+                    _messages.send(UiMessage(R.string.msg_type_taken))
 
                 ItemRepository.VariantOutcome.Moved ->
-                    _messages.send(UiMessage(R.string.msg_variant_moved))
+                    _messages.send(UiMessage(R.string.msg_type_moved))
             }
             scheduleSync()
         }
